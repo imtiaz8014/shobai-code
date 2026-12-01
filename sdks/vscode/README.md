@@ -1,34 +1,56 @@
-# opencode VS Code Extension
+# ShobAI Code for VS Code
 
-A Visual Studio Code extension that integrates [opencode](https://opencode.ai) directly into your development workflow.
+ShobAI's coding agent inside VS Code, Cursor and Windsurf. ShobAI Code is for ShobAI Plus and above, and it uses your ShobAI credits.
 
 ## Prerequisites
 
-This extension requires the [opencode CLI](https://opencode.ai) to be installed on your system. Visit [opencode.ai](https://opencode.ai) for installation instructions.
+Install the ShobAI Code CLI and sign in. The steps are at [shobai.app/code](https://shobai.app/code):
+
+```sh
+npm i -g @shobai/code
+shobai login
+```
+
+If the CLI isn't on your `PATH`, set `shobaiCode.path` to its full path.
 
 ## Features
 
-- **Quick Launch**: Use `Cmd+Esc` (Mac) or `Ctrl+Esc` (Windows/Linux) to open opencode in a split terminal view, or focus an existing terminal session if one is already running.
-- **New Session**: Use `Cmd+Shift+Esc` (Mac) or `Ctrl+Shift+Esc` (Windows/Linux) to start a new opencode terminal session, even if one is already open. You can also click the opencode button in the UI.
-- **Context Awareness**: Automatically share your current selection or tab with opencode.
-- **File Reference Shortcuts**: Use `Cmd+Option+K` (Mac) or `Alt+Ctrl+K` (Linux/Windows) to insert file references. For example, `@File#37-42`.
+### Chat panel
 
-## Support
+Open the ShobAI Code icon in the activity bar.
 
-This is an early release. If you encounter issues or have feedback, please create an issue at https://github.com/anomalyco/opencode/issues.
+- **Chats:** start a new chat or reopen a past one from the list at the top.
+- **Context:** the open file, or the selected lines, goes along with your message. Click the `@ file` chip to leave it out.
+- **Live replies:** the reply streams in as markdown. Tool calls show collapsed, with their status.
+- **File changes:** each change lists the file with its added and removed lines. **Open diff** shows it in VS Code's diff view.
+- **Approvals:** when the agent asks to edit a file or run a command, choose **Allow once**, **Always allow** or **Deny**.
+- **Model and stop:** pick a model under the message box, and stop a running reply with **Stop**.
+- **Sign-in and account messages:** if you're signed out, **Sign in to ShobAI** runs `shobai login` in a terminal. Messages about credits, your plan or rate limits show as they come from ShobAI, with a link where one helps.
+
+The panel starts a private local server (`shobai serve`) for the window. It stops when VS Code closes. To share live chats with `shobai` in the terminal, set `shobaiCode.server` to `service`, which uses the CLI's background server.
+
+### Terminal
+
+- **Quick launch:** `Ctrl+Esc` (`Cmd+Esc` on Mac) opens `shobai` in a split terminal, or focuses the one already open.
+- **New tab:** `Ctrl+Shift+Esc` (`Cmd+Shift+Esc` on Mac), or the ShobAI Code button in the editor title bar, opens another `shobai` terminal.
+- **File references:** `Ctrl+Alt+K` (`Cmd+Alt+K` on Mac) inserts a reference to the current file or selection into the `shobai` terminal, for example `@src/app.ts#37-42`.
+
+## Settings
+
+| Setting             | Default   | What it does                                                                           |
+| ------------------- | --------- | -------------------------------------------------------------------------------------- |
+| `shobaiCode.path`   | `shobai`  | The CLI: a command on `PATH`, or a full path.                                          |
+| `shobaiCode.server` | `private` | `private` starts a server for this window. `service` uses the CLI's background server. |
 
 ## Development
 
-1. `code sdks/vscode` - Open the `sdks/vscode` directory in VS Code. **Do not open from repo root.**
-2. `bun install` - Run inside the `sdks/vscode` directory.
-3. Press `F5` to start debugging - This launches a new VS Code window with the extension loaded.
+1. `cd sdks/vscode`, then `bun install`.
+2. Open `sdks/vscode` in VS Code (not the repository root) and press `F5` to start an Extension Development Host.
+3. Checks: `bun run check-types`, `bun run lint`, `bun run test:unit`, and `node esbuild.js --production` to build.
+4. Package with `bun run vsix`. This writes `shobai-code-<version>.vsix` and doesn't publish it.
 
-#### Making Changes
+Manual test steps for the chat panel are in [TESTING.md](TESTING.md).
 
-`tsc` and `esbuild` watchers run automatically during debugging (visible in the Terminal tab). Changes to the extension are automatically rebuilt in the background.
+## Licence
 
-To test your changes:
-
-1. In the debug VS Code window, press `Cmd+Shift+P`
-2. Search for `Developer: Reload Window`
-3. Reload to see your changes without restarting the debug session
+MIT. Based on OpenCode (MIT), Copyright (c) 2025 opencode. See [LICENSE](LICENSE) and [NOTICE](NOTICE).

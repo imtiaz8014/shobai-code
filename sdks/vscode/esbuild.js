@@ -23,29 +23,43 @@ const esbuildProblemMatcherPlugin = {
   },
 }
 
+const shared = {
+  bundle: true,
+  minify: production,
+  sourcemap: !production,
+  sourcesContent: false,
+  logLevel: "silent",
+  plugins: [esbuildProblemMatcherPlugin],
+}
+
 async function main() {
-  const ctx = await esbuild.context({
-    entryPoints: ["src/extension.ts"],
-    bundle: true,
-    format: "cjs",
-    minify: production,
-    sourcemap: !production,
-    sourcesContent: false,
-    platform: "node",
-    outfile: "dist/extension.js",
-    external: ["vscode"],
-    logLevel: "silent",
-    plugins: [
-      /* add to the end of plugins array */
-      esbuildProblemMatcherPlugin,
-    ],
-  })
+  const contexts = await Promise.all([
+    // Extension host
+    esbuild.context({
+      ...shared,
+      entryPoints: ["src/extension.ts"],
+      format: "cjs",
+      platform: "node",
+      target: "node20",
+      outfile: "dist/extension.js",
+      external: ["vscode"],
+    }),
+    // Chat webview (markdown and sanitizer bundled in; the webview loads nothing else)
+    esbuild.context({
+      ...shared,
+      entryPoints: ["src/webview/main.ts"],
+      format: "iife",
+      platform: "browser",
+      target: "es2022",
+      outfile: "dist/webview.js",
+    }),
+  ])
   if (watch) {
-    await ctx.watch()
-  } else {
-    await ctx.rebuild()
-    await ctx.dispose()
+    await Promise.all(contexts.map((ctx) => ctx.watch()))
+    return
   }
+  await Promise.all(contexts.map((ctx) => ctx.rebuild()))
+  await Promise.all(contexts.map((ctx) => ctx.dispose()))
 }
 
 main().catch((e) => {

@@ -1,0 +1,10 @@
+ShobAI Code for VS Code
+
+Based on OpenCode (MIT), Copyright (c) 2025 opencode
+https://github.com/anomalyco/opencode
+
+The OpenCode MIT licence is in LICENSE.
+
+Bundled third-party code (in dist/webview.js):
+- marked, Copyright (c) 2018+ MarkedJS, Copyright (c) 2011-2018 Christopher Jeffrey (MIT)
+- DOMPurify, Copyright (c) Cure53 and other contributors (Apache-2.0 or MPL-2.0)

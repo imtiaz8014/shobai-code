@@ -25,10 +25,10 @@ export default [
         },
       ],
 
-      curly: "warn",
+      // The repository's style (root prettier config and AGENTS.md): no semicolons, brace-less early returns.
+      curly: ["warn", "multi-or-nest", "consistent"],
       eqeqeq: "warn",
       "no-throw-literal": "warn",
-      semi: "warn",
     },
   },
 ]

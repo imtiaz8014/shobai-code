@@ -1,0 +1,544 @@
+import * as vscode from "vscode"
+import { randomBytes } from "node:crypto"
+import { readFile } from "node:fs/promises"
+import path from "node:path"
+import { pathToFileURL } from "node:url"
+import { ApiClient, ApiError } from "./client"
+import { resolveCli } from "./cli"
+import { CLI_COMMAND, DIFF_SCHEME } from "./constants"
+import { reversePatch } from "./patch"
+import { attachService, startPrivateServer, type PrivateServer } from "./server"
+import { Transcript, classifyError, toolDiffs } from "./transcript"
+import type { HostMessage, ViewFileDiff, ViewModel, ViewPermission, ViewState, WebviewMessage } from "./view"
+import type {
+  ModelInfo,
+  ModelRef,
+  PermissionRequest,
+  PromptFile,
+  ServerEvent,
+  SessionInfo,
+  StructuredError,
+} from "./wire"
+
+type Actions = {
+  signIn(): Promise<vscode.Terminal | undefined>
+  install(): void
+}
+
+/** The chat panel: a webview view backed by a local ShobAI Code server. */
+export class ChatPanel implements vscode.WebviewViewProvider, vscode.Disposable {
+  private view?: vscode.WebviewView
+  private client?: ApiClient
+  private server?: PrivateServer
+  private events?: AbortController
+  private transcript?: Transcript
+  private directory = ""
+  private models: ModelInfo[] = []
+  private chosenModel?: ModelRef
+  private permissions: PermissionRequest[] = []
+  private includeContext = true
+  private state: ViewState = {
+    connection: { status: "idle" },
+    sessions: [],
+    messages: [],
+    busy: false,
+    permissions: [],
+    models: [],
+    signin: false,
+  }
+  private flush?: NodeJS.Timeout
+  private timers = new Map<string, NodeJS.Timeout>()
+  private connecting?: Promise<void>
+  private readonly disposables: vscode.Disposable[] = []
+  private readonly diffContents = new Map<string, string>()
+
+  constructor(
+    private readonly context: vscode.ExtensionContext,
+    private readonly actions: Actions,
+  ) {
+    this.disposables.push(
+      vscode.workspace.registerTextDocumentContentProvider(DIFF_SCHEME, {
+        provideTextDocumentContent: (uri) => this.diffContents.get(uri.query) ?? "",
+      }),
+      vscode.window.onDidChangeActiveTextEditor(() => this.updateContext()),
+      vscode.window.onDidChangeTextEditorSelection(() => this.updateContext()),
+    )
+  }
+
+  resolveWebviewView(view: vscode.WebviewView) {
+    this.view = view
+    view.webview.options = { enableScripts: true, localResourceRoots: [this.context.extensionUri] }
+    view.webview.html = this.html(view.webview)
+    view.webview.onDidReceiveMessage((message: WebviewMessage) => this.receive(message), undefined, this.disposables)
+    view.onDidDispose(() => (this.view = undefined), undefined, this.disposables)
+    this.updateContext()
+    // Start the server only once the panel opens, so terminal-only users never get one.
+    void this.connect()
+  }
+
+  focus() {
+    void this.view?.webview.postMessage({ type: "focus" } satisfies HostMessage)
+  }
+
+  /** Restarts the connection, for example after `shobai login` so the server picks up the new credentials. */
+  async restart() {
+    this.disconnect()
+    this.state.signin = false
+    this.state.banner = undefined
+    await this.connect()
+  }
+
+  dispose() {
+    this.disconnect()
+    this.disposables.forEach((disposable) => disposable.dispose())
+  }
+
+  private connect() {
+    this.connecting ??= this.open().finally(() => (this.connecting = undefined))
+    return this.connecting
+  }
+
+  private async open() {
+    const folder = vscode.workspace.workspaceFolders?.[0]
+    if (!folder) return this.setConnection({ status: "error", message: "Open a folder to use ShobAI Code." })
+    this.directory = normalizeDirectory(folder.uri.fsPath)
+    const configured = vscode.workspace.getConfiguration("shobaiCode").get<string>("path") || CLI_COMMAND
+    const command = resolveCli(configured)
+    if (!command) return this.setConnection({ status: "missing-cli", command: configured })
+    this.setConnection({ status: "starting" })
+    try {
+      const mode = vscode.workspace.getConfiguration("shobaiCode").get<string>("server")
+      const endpoint =
+        mode === "service"
+          ? await attachService(command, this.directory)
+          : await startPrivateServer({ command, cwd: this.directory }).then((server) => {
+              this.server = server
+              void server.exited.then(() => {
+                if (this.server !== server) return
+                this.server = undefined
+                this.disconnect()
+                this.setConnection({ status: "error", message: "The ShobAI Code server stopped." })
+              })
+              return server.endpoint
+            })
+      this.client = new ApiClient(endpoint)
+      await this.client.info()
+      this.setConnection({ status: "ready" })
+      this.listen()
+      await Promise.all([this.loadSessions(), this.loadModels()])
+      const latest = this.state.sessions[0]
+      if (latest) await this.openSession(latest.id)
+    } catch (error) {
+      this.disconnect()
+      this.setConnection({ status: "error", message: errorMessage(error) })
+    }
+  }
+
+  private disconnect() {
+    this.events?.abort()
+    this.events = undefined
+    this.server?.stop()
+    this.server = undefined
+    this.client = undefined
+    this.transcript = undefined
+    this.state.sessionID = undefined
+    this.state.messages = []
+    this.state.busy = false
+    this.permissions = []
+  }
+
+  private listen() {
+    const client = this.client
+    if (!client) return
+    const controller = new AbortController()
+    this.events = controller
+    const loop = async (attempt: number): Promise<void> => {
+      if (controller.signal.aborted || this.client !== client) return
+      const connected = Date.now()
+      await client.events(controller.signal, (event) => this.handle(event)).catch(() => undefined)
+      if (controller.signal.aborted || this.client !== client) return
+      // Deltas sent while disconnected are not replayed, so refetch the open session once the stream is back.
+      await new Promise((resolve) => setTimeout(resolve, Math.min(500 * 2 ** attempt, 10_000)))
+      this.debounce("messages", () => this.reloadMessages())
+      return loop(Date.now() - connected > 30_000 ? 0 : attempt + 1)
+    }
+    void loop(0)
+  }
+
+  private handle(event: ServerEvent) {
+    const data = event.data
+    const current = this.state.sessionID
+    if (this.transcript?.apply(event)) {
+      this.state.messages = this.transcript.messages
+      this.state.busy = this.transcript.busy
+      this.render()
+    }
+    this.trackSignIn(event)
+    if (
+      event.type.startsWith("session.execution.") &&
+      event.type !== "session.execution.started" &&
+      data.sessionID === current
+    ) {
+      this.debounce("messages", () => this.reloadMessages())
+      this.debounce("sessions", () => this.loadSessions())
+    }
+    if (event.type === "permission.asked" && data.sessionID === current) {
+      this.permissions = [
+        ...this.permissions.filter((item) => item.id !== data.id),
+        data as unknown as PermissionRequest,
+      ]
+      this.render()
+    }
+    if (event.type === "permission.replied") {
+      this.permissions = this.permissions.filter((item) => item.id !== data.requestID)
+      this.render()
+    }
+    if (["session.created", "session.renamed", "session.deleted", "session.archived"].includes(event.type))
+      this.debounce("sessions", () => this.loadSessions())
+    if (event.type === "model.updated" || event.type === "provider.updated")
+      this.debounce("models", () => this.loadModels())
+    if (event.type === "form.created" && (data.form as { sessionID?: string } | undefined)?.sessionID === current) {
+      this.state.notice =
+        "The agent is asking a question. The panel can't show questions yet; answer it in the terminal (ShobAI Code: Open in Terminal)."
+      this.render()
+    }
+    if ((event.type === "form.replied" || event.type === "form.cancelled") && data.sessionID === current) {
+      this.state.notice = undefined
+      this.render()
+    }
+  }
+
+  private trackSignIn(event: ServerEvent) {
+    if (event.type === "session.step.ended") return void (this.state.signin = false)
+    if (!["session.step.failed", "session.execution.failed", "session.retry.scheduled"].includes(event.type)) return
+    const error = event.data.error as StructuredError | undefined
+    if (error && classifyError(error).kind === "signin" && !this.state.signin) {
+      this.state.signin = true
+      this.render()
+    }
+  }
+
+  private async receive(message: WebviewMessage) {
+    try {
+      await this.dispatch(message)
+    } catch (error) {
+      this.showBanner(error)
+    }
+  }
+
+  private async dispatch(message: WebviewMessage) {
+    switch (message.type) {
+      case "ready":
+        return this.render()
+      case "send":
+        return this.send(message.text)
+      case "stop":
+        if (this.state.sessionID) await this.client?.interrupt(this.state.sessionID)
+        return
+      case "newSession":
+        this.transcript = undefined
+        this.state.sessionID = undefined
+        this.state.messages = []
+        this.state.busy = false
+        this.state.notice = undefined
+        this.permissions = []
+        return this.render()
+      case "openSession":
+        return this.openSession(message.sessionID)
+      case "selectModel":
+        return this.selectModel(message.key)
+      case "permission":
+        return this.replyPermission(message.id, message.reply)
+      case "openDiff":
+        return this.openDiff(message.diff)
+      case "openFile":
+        return void vscode.window.showTextDocument(vscode.Uri.file(this.resolvePath(message.file)))
+      case "openLink":
+        if (/^https?:\/\//.test(message.url)) await vscode.env.openExternal(vscode.Uri.parse(message.url))
+        return
+      case "toggleContext":
+        this.includeContext = !this.includeContext
+        return this.updateContext()
+      case "signin":
+        return this.signIn()
+      case "install":
+        return this.actions.install()
+      case "restart":
+        return this.restart()
+      case "dismissBanner":
+        this.state.banner = undefined
+        return this.render()
+    }
+  }
+
+  private async send(text: string) {
+    const client = this.client
+    if (!client || !text.trim()) return
+    const sessionID = this.state.sessionID ?? (await this.createSession(client))
+    const files = this.includeContext ? contextFiles() : []
+    await client.prompt(sessionID, text, files)
+  }
+
+  private async createSession(client: ApiClient) {
+    const session = await client.createSession(this.directory, this.chosenModel)
+    this.state.sessions = [
+      { id: session.id, title: sessionTitle(session), updated: session.time.updated },
+      ...this.state.sessions,
+    ]
+    this.startTranscript(session)
+    return session.id
+  }
+
+  private async openSession(sessionID: string) {
+    const client = this.client
+    if (!client) return
+    const session = await client.getSession(sessionID)
+    this.startTranscript(session)
+    this.chosenModel = session.model
+    await Promise.all([this.reloadMessages(), this.loadPermissions()])
+  }
+
+  private startTranscript(session: SessionInfo) {
+    this.transcript = new Transcript(session.id)
+    this.transcript.busy = session.time.busy !== undefined && (session.time.idle ?? 0) < session.time.busy
+    this.state.sessionID = session.id
+    this.state.messages = []
+    this.state.busy = this.transcript.busy
+    this.state.notice = undefined
+    this.permissions = []
+    if (session.model) this.chosenModel = session.model
+    this.render()
+  }
+
+  private async reloadMessages() {
+    const transcript = this.transcript
+    if (!this.client || !transcript) return
+    const list = await this.client.messages(transcript.sessionID)
+    if (this.transcript !== transcript) return
+    transcript.load(list)
+    this.state.messages = transcript.messages
+    this.render()
+  }
+
+  private async loadSessions() {
+    if (!this.client) return
+    const sessions = await this.client.listSessions(this.directory)
+    this.state.sessions = sessions.map((session) => ({
+      id: session.id,
+      title: sessionTitle(session),
+      updated: session.time.updated,
+    }))
+    this.render()
+  }
+
+  private async loadModels() {
+    if (!this.client) return
+    const [models, fallback] = await Promise.all([
+      this.client.models(this.directory).catch(() => []),
+      this.client.defaultModel(this.directory).catch(() => null),
+    ])
+    this.models = models.filter((model) => model.enabled)
+    if (!this.chosenModel && fallback) this.chosenModel = { id: fallback.id, providerID: fallback.providerID }
+    this.render()
+  }
+
+  private async loadPermissions() {
+    if (!this.client) return
+    const sessionID = this.state.sessionID
+    const all = await this.client.permissions(this.directory)
+    this.permissions = all.filter((item) => item.sessionID === sessionID)
+    this.render()
+  }
+
+  private async selectModel(key: string) {
+    const separator = key.indexOf("/")
+    const model = { providerID: key.slice(0, separator), id: key.slice(separator + 1) }
+    this.chosenModel = model
+    this.render()
+    if (this.state.sessionID) await this.client?.switchModel(this.state.sessionID, model)
+  }
+
+  private async replyPermission(id: string, reply: "once" | "always" | "reject") {
+    const request = this.permissions.find((item) => item.id === id)
+    if (!request || !this.client) return
+    await this.client.replyPermission(request.sessionID, id, reply)
+    this.permissions = this.permissions.filter((item) => item.id !== id)
+    this.render()
+  }
+
+  private async signIn() {
+    const terminal = await this.actions.signIn()
+    if (!terminal) return
+    const watcher = vscode.window.onDidCloseTerminal((closed) => {
+      if (closed !== terminal) return
+      watcher.dispose()
+      // A private server reads credentials when it starts, so restart it; an attached service only needs a refresh.
+      if (this.server) return void this.restart()
+      this.state.signin = false
+      void this.loadModels()
+    })
+    this.disposables.push(watcher)
+  }
+
+  private async openDiff(diff: ViewFileDiff) {
+    const file = this.resolvePath(diff.file)
+    const name = path.basename(file)
+    if (diff.snippet) {
+      return vscode.commands.executeCommand(
+        "vscode.diff",
+        this.virtual(diff.snippet.before, file),
+        this.virtual(diff.snippet.after, file),
+        `${name} (edit)`,
+      )
+    }
+    const current = diff.status === "deleted" ? "" : await readFile(file, "utf8").catch(() => undefined)
+    const before = current === undefined || !diff.patch ? undefined : reversePatch(current, diff.patch)
+    if (before === undefined) {
+      const document = await vscode.workspace.openTextDocument({ content: diff.patch ?? "", language: "diff" })
+      return vscode.window.showTextDocument(document, { preview: true })
+    }
+    const right = diff.status === "deleted" ? this.virtual("", file) : vscode.Uri.file(file)
+    return vscode.commands.executeCommand(
+      "vscode.diff",
+      this.virtual(before, file),
+      right,
+      `${name} (ShobAI Code changes)`,
+    )
+  }
+
+  private virtual(content: string, file: string) {
+    const key = randomBytes(8).toString("hex")
+    this.diffContents.set(key, content)
+    if (this.diffContents.size > 50) this.diffContents.delete(this.diffContents.keys().next().value as string)
+    return vscode.Uri.from({ scheme: DIFF_SCHEME, path: "/" + path.basename(file), query: key })
+  }
+
+  private resolvePath(file: string) {
+    return path.isAbsolute(file) ? file : path.join(this.directory, file)
+  }
+
+  private updateContext() {
+    const label = contextLabel()
+    this.state.context = label ? { label, include: this.includeContext } : undefined
+    this.render()
+  }
+
+  private setConnection(connection: ViewState["connection"]) {
+    this.state.connection = connection
+    this.render()
+  }
+
+  private showBanner(error: unknown) {
+    this.state.banner =
+      error instanceof ApiError && error.status === 401
+        ? { kind: "other", message: "The local ShobAI Code server rejected the panel's password. Restart the panel." }
+        : { kind: "other", message: errorMessage(error) }
+    this.render()
+  }
+
+  private debounce(key: string, run: () => Promise<void>) {
+    clearTimeout(this.timers.get(key))
+    this.timers.set(
+      key,
+      setTimeout(() => void run().catch((error) => this.showBanner(error)), 150),
+    )
+  }
+
+  /** Posts the state to the webview at most every 40 ms, so streamed deltas don't flood it. */
+  private render() {
+    if (this.flush) return
+    this.flush = setTimeout(() => {
+      this.flush = undefined
+      this.state.permissions = this.permissions.map(viewPermission)
+      this.state.models = viewModels(this.models, this.chosenModel)
+      this.state.model = this.chosenModel ? modelKey(this.chosenModel) : undefined
+      void this.view?.webview.postMessage({ type: "state", state: this.state } satisfies HostMessage)
+    }, 40)
+  }
+
+  private html(webview: vscode.Webview) {
+    const nonce = randomBytes(16).toString("base64")
+    const script = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, "dist", "webview.js"))
+    const style = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, "media", "chat.css"))
+    const csp = [
+      "default-src 'none'",
+      `style-src ${webview.cspSource}`,
+      `font-src ${webview.cspSource}`,
+      `img-src ${webview.cspSource} data:`,
+      `script-src 'nonce-${nonce}'`,
+    ].join("; ")
+    return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${csp}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="${style}">
+<title>ShobAI Code</title>
+</head>
+<body>
+<div id="app"></div>
+<script nonce="${nonce}" src="${script}"></script>
+</body>
+</html>`
+  }
+}
+
+function normalizeDirectory(directory: string) {
+  // The server matches session directories exactly; VS Code reports Windows drive letters in lower case.
+  return process.platform === "win32" ? directory.replace(/^[a-z]:/, (drive) => drive.toUpperCase()) : directory
+}
+
+function contextLabel() {
+  const editor = vscode.window.activeTextEditor
+  if (!editor || editor.document.uri.scheme !== "file") return undefined
+  const relative = vscode.workspace.asRelativePath(editor.document.uri)
+  const selection = editor.selection
+  if (selection.isEmpty) return relative
+  const start = selection.start.line + 1
+  const end = selection.end.line + 1
+  return start === end ? `${relative}#${start}` : `${relative}#${start}-${end}`
+}
+
+/** The active file, or its selected lines, as a prompt attachment the server reads from disk. */
+function contextFiles(): PromptFile[] {
+  const editor = vscode.window.activeTextEditor
+  if (!editor || editor.document.uri.scheme !== "file") return []
+  const selection = editor.selection
+  const lines = selection.isEmpty ? "" : `?start=${selection.start.line + 1}&end=${selection.end.line + 1}`
+  return [
+    {
+      uri: pathToFileURL(editor.document.uri.fsPath).href + lines,
+      name: vscode.workspace.asRelativePath(editor.document.uri),
+    },
+  ]
+}
+
+function sessionTitle(session: SessionInfo) {
+  return session.title || "New chat"
+}
+
+function modelKey(model: ModelRef) {
+  return `${model.providerID}/${model.id}`
+}
+
+function viewModels(models: ModelInfo[], chosen: ModelRef | undefined): ViewModel[] {
+  const list = models.map((model) => ({ key: modelKey(model), name: model.name }))
+  if (!chosen || list.some((model) => model.key === modelKey(chosen))) return list
+  return [{ key: modelKey(chosen), name: chosen.id }, ...list]
+}
+
+function viewPermission(request: PermissionRequest): ViewPermission {
+  return {
+    id: request.id,
+    action: request.action,
+    resources: request.resources,
+    message: request.message,
+    canAlways: (request.save ?? []).length > 0,
+    diffs: toolDiffs({}, request.metadata),
+  }
+}
+
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : String(error)
+}
