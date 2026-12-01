@@ -1,5 +1,20 @@
 import { describe, expect, test } from "bun:test"
-import { reversePatch } from "../src/patch"
+import { applyPatch, reversePatch } from "../src/patch"
+
+describe("applyPatch", () => {
+  test("previews a pending edit on the current file", () => {
+    const patch = "--- a.txt\n+++ a.txt\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n"
+    expect(applyPatch("one\ntwo\nthree\n", patch)).toBe("one\nTWO\nthree\n")
+  })
+
+  test("previews a new file", () => {
+    expect(applyPatch("", "--- h.txt\n+++ h.txt\n@@ -0,0 +1,1 @@\n+hello\n")).toBe("hello\n")
+  })
+
+  test("returns undefined when the file no longer matches", () => {
+    expect(applyPatch("other\n", "--- a.txt\n+++ a.txt\n@@ -1,1 +1,1 @@\n-x\n+y\n")).toBeUndefined()
+  })
+})
 
 describe("reversePatch", () => {
   test("restores a modified file across several hunks", () => {

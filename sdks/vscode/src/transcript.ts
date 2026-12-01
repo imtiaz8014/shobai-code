@@ -1,4 +1,13 @@
-import type { AssistantContent, FileDiffInfo, MessageInfo, ServerEvent, StructuredError, ToolContent } from "./wire"
+import type {
+  AssistantContent,
+  FileDiffInfo,
+  MessageInfo,
+  ModelRef,
+  PermissionRequest,
+  ServerEvent,
+  StructuredError,
+  ToolContent,
+} from "./wire"
 import type { ErrorKind, ViewError, ViewFileDiff, ViewMessage, ViewPart, ViewToolStatus } from "./view"
 
 /**
@@ -8,12 +17,19 @@ import type { ErrorKind, ViewError, ViewFileDiff, ViewMessage, ViewPart, ViewToo
 export class Transcript {
   messages: ViewMessage[] = []
   busy = false
+  /** The model the session last ran on. */
+  model?: ModelRef
   private rev = 0
+  // Edit previews from permission requests, keyed by tool part. The `write` tool's result carries no diff, so its
+  // permission request is the only place the change shows up.
+  private readonly previews = new Map<string, ViewFileDiff[]>()
 
   constructor(readonly sessionID: string) {}
 
   /** Replaces the transcript with the server's messages, keeping assistant messages still streaming live. */
   load(list: MessageInfo[]) {
+    this.model =
+      list.flatMap((item) => (item.type === "assistant" && item.model ? [item.model] : [])).at(-1) ?? this.model
     const live = new Map(
       this.messages.flatMap((message) =>
         message.kind === "assistant" && message.streaming ? [[message.id, message] as const] : [],
@@ -27,6 +43,28 @@ export class Transcript {
       if (current && unfinished) return current
       return { ...message, rev: this.next() }
     })
+    this.previews.forEach((diffs, key) => this.fillPreview(key, diffs))
+  }
+
+  /** Records a permission request's edit preview on the tool call that asked. Returns whether anything changed. */
+  preview(request: PermissionRequest) {
+    const diffs = toolDiffs({}, request.metadata)
+    if (request.source?.type !== "tool" || diffs.length === 0) return false
+    const key = `tool:${request.source.id}`
+    this.previews.set(key, diffs)
+    return this.fillPreview(key, diffs)
+  }
+
+  private fillPreview(key: string, diffs: ViewFileDiff[]) {
+    const message = this.messages.find(
+      (item) => item.kind === "assistant" && item.parts.some((part) => part.key === key),
+    )
+    if (message?.kind !== "assistant") return false
+    const tool = message.parts.find((part) => part.key === key)
+    if (tool?.type !== "tool" || tool.diffs.length > 0) return false
+    tool.diffs = diffs
+    message.rev = this.next()
+    return true
   }
 
   /** Folds one server event into the transcript. Returns whether anything visible changed. */
@@ -50,6 +88,7 @@ export class Transcript {
       case "session.inbox.enqueued":
         return this.enqueue(String(data.inboxID), data.item as { type: string; payload?: { text?: string } })
       case "session.step.started":
+        this.model = data.model as ModelRef
         return this.update(String(data.assistantMessageID), (message) => {
           message.streaming = true
           message.error = undefined
@@ -196,6 +235,7 @@ export class Transcript {
               return created
             })()
       change(tool)
+      if (tool.diffs.length === 0) tool.diffs = this.previews.get(key) ?? []
     })
   }
 }

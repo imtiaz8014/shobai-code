@@ -91,7 +91,7 @@ export type WebviewMessage =
   | { type: "openSession"; sessionID: string }
   | { type: "selectModel"; key: string }
   | { type: "permission"; id: string; reply: "once" | "always" | "reject" }
-  | { type: "openDiff"; messageID: string; diff: ViewFileDiff }
+  | { type: "openDiff"; messageID: string; diff: ViewFileDiff; pending?: boolean }
   | { type: "openFile"; file: string }
   | { type: "openLink"; url: string }
   | { type: "toggleContext" }

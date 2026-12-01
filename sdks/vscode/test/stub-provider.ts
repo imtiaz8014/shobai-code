@@ -4,6 +4,7 @@ import { createServer } from "node:http"
 // the panel without a ShobAI account. A message containing a trigger word gets that response:
 //   e401, e402, e403, e429  the contract's error for that status
 //   doedit                  a `write` tool call creating hello.txt, which asks for edit permission
+//   dochange                an `edit` tool call changing hello.txt to "hello world"
 //   anything else           a short streamed markdown reply
 //
 // Run it on its own for manual testing: bun test/stub-provider.ts 4999
@@ -33,13 +34,18 @@ export function stubProvider() {
         return res.end(JSON.stringify({ error: { message: error[2], type: "x", code: error[1] } }))
       }
       res.writeHead(200, { "content-type": "text/event-stream" })
-      const toolDone = messages.some((message) => message.role === "tool")
-      if (last.includes("doedit") && !toolDone) {
-        const args = JSON.stringify({ path: "hello.txt", content: "hello\n" })
+      // Only a tool result after the latest user message means this turn's call already ran.
+      const lastUser = messages.map((message) => message.role).lastIndexOf("user")
+      const toolDone = messages.slice(lastUser).some((message) => message.role === "tool")
+      const call = last.includes("doedit")
+        ? { name: "write", input: { path: "hello.txt", content: "hello\n" } }
+        : last.includes("dochange")
+          ? { name: "edit", input: { path: "hello.txt", oldString: "hello", newString: "hello world" } }
+          : undefined
+      if (call && !toolDone) {
+        const tool = { index: 0, id: "call_" + call.name, type: "function" }
         res.write(
-          chunk({
-            tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "write", arguments: args } }],
-          }),
+          chunk({ tool_calls: [{ ...tool, function: { name: call.name, arguments: JSON.stringify(call.input) } }] }),
         )
         res.write(chunk({}, "tool_calls"))
         return res.end("data: [DONE]\n\n")
@@ -54,8 +60,9 @@ export function stubProvider() {
 }
 
 /** Server config (for `OPENCODE_CONFIG_CONTENT`) that makes the stub the default model and asks before edits. */
-export function stubConfig(port: number) {
+export function stubConfig(port: number, flags?: Record<string, boolean>) {
   return {
+    ...(flags ? { experimental: flags } : {}),
     provider: {
       shobai: {
         npm: "@ai-sdk/openai-compatible",

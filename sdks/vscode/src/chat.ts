@@ -5,8 +5,8 @@ import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { ApiClient, ApiError } from "./client"
 import { resolveCli } from "./cli"
-import { CLI_COMMAND, DIFF_SCHEME } from "./constants"
-import { reversePatch } from "./patch"
+import { CLI_COMMAND, DIFF_SCHEME, PROVIDER_ID } from "./constants"
+import { applyPatch, reversePatch } from "./patch"
 import { attachService, startPrivateServer, type PrivateServer } from "./server"
 import { Transcript, classifyError, toolDiffs } from "./transcript"
 import type { HostMessage, ViewFileDiff, ViewModel, ViewPermission, ViewState, WebviewMessage } from "./view"
@@ -34,8 +34,11 @@ export class ChatPanel implements vscode.WebviewViewProvider, vscode.Disposable 
   private transcript?: Transcript
   private directory = ""
   private models: ModelInfo[] = []
-  private chosenModel?: ModelRef
+  /** The model the user picked, sent when creating a session; otherwise the server's default applies. */
+  private pickedModel?: ModelRef
   private permissions: PermissionRequest[] = []
+  /** Whether a session is the open one or one of its subagent sessions, whose permission requests show here too. */
+  private family = new Map<string, Promise<boolean>>()
   private includeContext = true
   private state: ViewState = {
     connection: { status: "idle" },
@@ -181,14 +184,10 @@ export class ChatPanel implements vscode.WebviewViewProvider, vscode.Disposable 
     ) {
       this.debounce("messages", () => this.reloadMessages())
       this.debounce("sessions", () => this.loadSessions())
+      // A stopped turn can leave a request the server has already dropped.
+      this.debounce("permissions", () => this.loadPermissions())
     }
-    if (event.type === "permission.asked" && data.sessionID === current) {
-      this.permissions = [
-        ...this.permissions.filter((item) => item.id !== data.id),
-        data as unknown as PermissionRequest,
-      ]
-      this.render()
-    }
+    if (event.type === "permission.asked") void this.addPermission(data as unknown as PermissionRequest)
     if (event.type === "permission.replied") {
       this.permissions = this.permissions.filter((item) => item.id !== data.requestID)
       this.render()
@@ -250,7 +249,7 @@ export class ChatPanel implements vscode.WebviewViewProvider, vscode.Disposable 
       case "permission":
         return this.replyPermission(message.id, message.reply)
       case "openDiff":
-        return this.openDiff(message.diff)
+        return this.openDiff(message.diff, message.pending === true)
       case "openFile":
         return void vscode.window.showTextDocument(vscode.Uri.file(this.resolvePath(message.file)))
       case "openLink":
@@ -280,7 +279,7 @@ export class ChatPanel implements vscode.WebviewViewProvider, vscode.Disposable 
   }
 
   private async createSession(client: ApiClient) {
-    const session = await client.createSession(this.directory, this.chosenModel)
+    const session = await client.createSession(this.directory, this.pickedModel)
     this.state.sessions = [
       { id: session.id, title: sessionTitle(session), updated: session.time.updated },
       ...this.state.sessions,
@@ -294,19 +293,19 @@ export class ChatPanel implements vscode.WebviewViewProvider, vscode.Disposable 
     if (!client) return
     const session = await client.getSession(sessionID)
     this.startTranscript(session)
-    this.chosenModel = session.model
     await Promise.all([this.reloadMessages(), this.loadPermissions()])
   }
 
   private startTranscript(session: SessionInfo) {
     this.transcript = new Transcript(session.id)
+    this.transcript.model = session.model
+    this.family = new Map([[session.id, Promise.resolve(true)]])
     this.transcript.busy = session.time.busy !== undefined && (session.time.idle ?? 0) < session.time.busy
     this.state.sessionID = session.id
     this.state.messages = []
     this.state.busy = this.transcript.busy
     this.state.notice = undefined
     this.permissions = []
-    if (session.model) this.chosenModel = session.model
     this.render()
   }
 
@@ -333,27 +332,54 @@ export class ChatPanel implements vscode.WebviewViewProvider, vscode.Disposable 
 
   private async loadModels() {
     if (!this.client) return
-    const [models, fallback] = await Promise.all([
-      this.client.models(this.directory).catch(() => []),
-      this.client.defaultModel(this.directory).catch(() => null),
-    ])
-    this.models = models.filter((model) => model.enabled)
-    if (!this.chosenModel && fallback) this.chosenModel = { id: fallback.id, providerID: fallback.providerID }
+    const models = await this.client.models(this.directory).catch(() => [])
+    const enabled = models.filter((model) => model.enabled)
+    // Until the CLI drops upstream's providers, the server also lists their models; show ShobAI's when it has them.
+    const shobai = enabled.filter((model) => model.providerID === PROVIDER_ID)
+    this.models = shobai.length > 0 ? shobai : enabled
     this.render()
   }
 
   private async loadPermissions() {
     if (!this.client) return
-    const sessionID = this.state.sessionID
+    const transcript = this.transcript
     const all = await this.client.permissions(this.directory)
-    this.permissions = all.filter((item) => item.sessionID === sessionID)
+    const shown = await Promise.all(all.map((request) => this.inFamily(request.sessionID)))
+    if (this.transcript !== transcript) return
+    this.permissions = all.filter((_, index) => shown[index])
+    this.permissions.forEach((request) => transcript?.preview(request))
+    if (transcript) this.state.messages = transcript.messages
     this.render()
+  }
+
+  private async addPermission(request: PermissionRequest) {
+    const transcript = this.transcript
+    if (!transcript || !(await this.inFamily(request.sessionID)) || this.transcript !== transcript) return
+    this.permissions = [...this.permissions.filter((item) => item.id !== request.id), request]
+    if (transcript.preview(request)) this.state.messages = transcript.messages
+    this.render()
+  }
+
+  /** Walks a session's parents (subagents can nest) to see whether it belongs to the open session. */
+  private inFamily(sessionID: string): Promise<boolean> {
+    const known = this.family.get(sessionID)
+    if (known) return known
+    const client = this.client
+    const lookup = (async () => {
+      if (!client) return false
+      const session = await client.getSession(sessionID).catch(() => undefined)
+      return session?.parentID ? this.inFamily(session.parentID) : false
+    })()
+    this.family.set(sessionID, lookup)
+    return lookup
   }
 
   private async selectModel(key: string) {
     const separator = key.indexOf("/")
+    if (separator === -1) return
     const model = { providerID: key.slice(0, separator), id: key.slice(separator + 1) }
-    this.chosenModel = model
+    this.pickedModel = model
+    if (this.transcript) this.transcript.model = model
     this.render()
     if (this.state.sessionID) await this.client?.switchModel(this.state.sessionID, model)
   }
@@ -380,9 +406,10 @@ export class ChatPanel implements vscode.WebviewViewProvider, vscode.Disposable 
     this.disposables.push(watcher)
   }
 
-  private async openDiff(diff: ViewFileDiff) {
+  private async openDiff(diff: ViewFileDiff, pending: boolean) {
     const file = this.resolvePath(diff.file)
     const name = path.basename(file)
+    if (pending && diff.patch) return this.openPendingDiff(diff.patch, file, name)
     if (diff.snippet) {
       return vscode.commands.executeCommand(
         "vscode.diff",
@@ -404,6 +431,18 @@ export class ChatPanel implements vscode.WebviewViewProvider, vscode.Disposable 
       right,
       `${name} (ShobAI Code changes)`,
     )
+  }
+
+  /** A change the agent asks permission for isn't on disk yet: compare the file with the patch applied. */
+  private async openPendingDiff(patch: string, file: string, name: string) {
+    const current = await readFile(file, "utf8").catch(() => undefined)
+    const after = applyPatch(current ?? "", patch)
+    if (after === undefined) {
+      const document = await vscode.workspace.openTextDocument({ content: patch, language: "diff" })
+      return vscode.window.showTextDocument(document, { preview: true })
+    }
+    const left = current === undefined ? this.virtual("", file) : vscode.Uri.file(file)
+    return vscode.commands.executeCommand("vscode.diff", left, this.virtual(after, file), `${name} (proposed change)`)
   }
 
   private virtual(content: string, file: string) {
@@ -450,8 +489,9 @@ export class ChatPanel implements vscode.WebviewViewProvider, vscode.Disposable 
     this.flush = setTimeout(() => {
       this.flush = undefined
       this.state.permissions = this.permissions.map(viewPermission)
-      this.state.models = viewModels(this.models, this.chosenModel)
-      this.state.model = this.chosenModel ? modelKey(this.chosenModel) : undefined
+      const model = this.transcript?.model ?? this.pickedModel
+      this.state.models = viewModels(this.models, model)
+      this.state.model = model ? modelKey(model) : ""
       void this.view?.webview.postMessage({ type: "state", state: this.state } satisfies HostMessage)
     }, 40)
   }
@@ -524,7 +564,8 @@ function modelKey(model: ModelRef) {
 
 function viewModels(models: ModelInfo[], chosen: ModelRef | undefined): ViewModel[] {
   const list = models.map((model) => ({ key: modelKey(model), name: model.name }))
-  if (!chosen || list.some((model) => model.key === modelKey(chosen))) return list
+  if (!chosen) return [{ key: "", name: "Default model" }, ...list]
+  if (list.some((model) => model.key === modelKey(chosen))) return list
   return [{ key: modelKey(chosen), name: chosen.id }, ...list]
 }
 

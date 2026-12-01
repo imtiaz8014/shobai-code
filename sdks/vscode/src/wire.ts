@@ -64,6 +64,7 @@ export type MessageInfo =
   | {
       type: "assistant"
       id: string
+      model?: ModelRef
       content: AssistantContent[]
       error?: StructuredError
       retry?: { attempt: number; at: number; error: StructuredError }
@@ -82,6 +83,8 @@ export type PermissionRequest = {
   resources: string[]
   save?: string[]
   metadata?: Record<string, unknown>
+  /** The tool call that asked, so its edit preview can stand in for a result that carries no diff. */
+  source?: { type: "tool"; messageID: string; id: string }
   message?: string
 }
 

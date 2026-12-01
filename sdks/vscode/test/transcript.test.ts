@@ -4,7 +4,7 @@ import path from "node:path"
 import { SseParser } from "../src/client"
 import { Transcript, classifyError, fromMessages, toolDiffs } from "../src/transcript"
 import type { ViewMessage } from "../src/view"
-import type { MessageInfo, ServerEvent } from "../src/wire"
+import type { MessageInfo, PermissionRequest, ServerEvent } from "../src/wire"
 
 // Fixtures are `/api/event` streams recorded from the real v2.4.3 server driven by a stub provider that returns the
 // ShobAI Code contract's errors (paths sanitized).
@@ -16,7 +16,11 @@ function replay(name: string) {
   for (let index = 0; index < text.length; index += 97) parser.push(text.slice(index, index + 97))
   const created = events.find((event) => event.type === "session.created")
   const transcript = new Transcript(String(created?.data.sessionID))
-  events.forEach((event) => transcript.apply(event))
+  // As the panel does: fold every event, and record edit previews from permission requests.
+  events.forEach((event) => {
+    transcript.apply(event)
+    if (event.type === "permission.asked") transcript.preview(event.data as unknown as PermissionRequest)
+  })
   return { events, transcript }
 }
 
@@ -41,7 +45,45 @@ describe("live event replay", () => {
     })
     const tool = edit.parts.find((part) => part.type === "tool")
     expect(tool).toMatchObject({ type: "tool", name: "write", title: "write hello.txt", status: "completed" })
+    // The write result has no diff; the permission request's preview fills it in.
+    expect(tool?.type === "tool" && tool.diffs).toEqual([
+      {
+        file: "hello.txt",
+        additions: 1,
+        deletions: 0,
+        status: "added",
+        patch: expect.stringContaining("+hello from stub"),
+      },
+    ])
     expect(transcript.busy).toBe(false)
+    expect(transcript.model).toEqual({ id: "auto-code", providerID: "shobai" })
+  })
+
+  test("keeps a permission preview across a reload", () => {
+    const { transcript } = replay("run2.sse")
+    const edit = assistants(transcript.messages)[2]
+    transcript.load([
+      {
+        type: "assistant",
+        id: edit.id,
+        time: { created: 1, completed: 2 },
+        content: [
+          {
+            type: "tool",
+            id: "call_1",
+            name: "write",
+            state: {
+              status: "completed",
+              input: { path: "hello.txt", content: "x" },
+              content: [{ type: "text", text: "ok" }],
+              metadata: { truncated: false },
+            },
+          },
+        ],
+      },
+    ])
+    const tool = assistants(transcript.messages)[0].parts[0]
+    expect(tool.type === "tool" && tool.diffs.map((diff) => diff.file)).toEqual(["hello.txt"])
   })
 
   test("maps sign-in, credits and rate-limit retries", () => {

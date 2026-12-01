@@ -4,28 +4,42 @@
  * file (it changed since).
  */
 export function reversePatch(after: string, patch: string): string | undefined {
-  const hunks = parseHunks(patch)
-  const eol = after.includes("\r\n") ? "\r\n" : "\n"
-  const lines = after.split(/\r?\n/)
+  return replaceHunks(
+    after,
+    parseHunks(patch).map((hunk) => ({ start: hunk.newStart, find: hunk.newLines, replace: hunk.oldLines })),
+  )
+}
+
+/** Applies a unified patch to the file's current text, for previewing an edit the agent asks permission for. */
+export function applyPatch(before: string, patch: string): string | undefined {
+  return replaceHunks(
+    before,
+    parseHunks(patch).map((hunk) => ({ start: hunk.oldStart, find: hunk.oldLines, replace: hunk.newLines })),
+  )
+}
+
+function replaceHunks(text: string, hunks: { start: number; find: string[]; replace: string[] }[]) {
+  const eol = text.includes("\r\n") ? "\r\n" : "\n"
+  const lines = text.split(/\r?\n/)
   // Walk hunks bottom-up so earlier line numbers stay valid while later ones are replaced.
   for (const hunk of [...hunks].reverse()) {
-    // An empty new side names the line before the change, not the first changed line.
-    const start = hunk.newLines.length === 0 ? hunk.newStart : Math.max(hunk.newStart - 1, 0)
-    const found = locate(lines, hunk.newLines, start)
+    // An empty side names the line before the change, not the first changed line.
+    const start = hunk.find.length === 0 ? hunk.start : Math.max(hunk.start - 1, 0)
+    const found = locate(lines, hunk.find, start)
     if (found === undefined) return undefined
-    lines.splice(found, hunk.newLines.length, ...hunk.oldLines)
+    lines.splice(found, hunk.find.length, ...hunk.replace)
   }
   return lines.join(eol)
 }
 
-type Hunk = { newStart: number; oldLines: string[]; newLines: string[] }
+type Hunk = { oldStart: number; newStart: number; oldLines: string[]; newLines: string[] }
 
 export function parseHunks(patch: string): Hunk[] {
   const hunks: Hunk[] = []
   for (const line of patch.split(/\r?\n/)) {
-    const header = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)
+    const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)
     if (header) {
-      hunks.push({ newStart: Number(header[1]), oldLines: [], newLines: [] })
+      hunks.push({ oldStart: Number(header[1]), newStart: Number(header[2]), oldLines: [], newLines: [] })
       continue
     }
     const hunk = hunks.at(-1)

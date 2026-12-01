@@ -13,6 +13,9 @@ export const SERVER_USERNAME = "opencode"
 /** Env var the CLI reads to know which client launched it. */
 export const CALLER_ENV = "OPENCODE_CALLER"
 
+/** Provider ID of ShobAI's models; the picker lists only these when the server has any. */
+export const PROVIDER_ID = "shobai"
+
 /** Install and help page shown when the CLI is missing. */
 export const INSTALL_URL = "https://shobai.app/code"
 

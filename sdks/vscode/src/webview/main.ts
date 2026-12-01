@@ -246,7 +246,11 @@ function diffList(messageID: string, diffs: ViewFileDiff[]) {
         h("span", { class: "diff-file", title: diff.file }, diff.file),
         h("span", { class: "added" }, `+${diff.additions}`),
         h("span", { class: "removed" }, `-${diff.deletions}`),
-        button("Open diff", () => post({ type: "openDiff", messageID, diff }), "link"),
+        button(
+          "Open diff",
+          () => post({ type: "openDiff", messageID, diff, pending: messageID === "permission" }),
+          "link",
+        ),
       ),
     ),
   )
@@ -284,7 +288,7 @@ function renderComposer(state: ViewState) {
   const options = state.models.map((model) => h("option", { value: model.key }, model.name))
   models.replaceChildren(...(options.length > 0 ? options : [h("option", { value: "" }, "Default model")]))
   models.value = state.model ?? ""
-  models.disabled = options.length === 0
+  models.disabled = options.length < 2
   contextChip.hidden = !state.context
   if (!state.context) return
   contextChip.textContent = state.context.include ? `@ ${state.context.label}` : `@ ${state.context.label} (off)`
