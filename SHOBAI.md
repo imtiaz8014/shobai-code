@@ -53,9 +53,14 @@ Rules for this tree:
 Tests changed to match (expected names only): `packages/cli/test/{acp/error,acp/session,debug-config,debug-heap-dump,
 debug-paths,login-alias,mini,pair-remote-consent,server-connection,service-config,service-lifecycle,service,
 updater-install,upgrade}.test.ts`, `packages/client/test/service-fallback.test.ts`, `packages/util/test/global.test.ts`,
-`packages/core/test/{config/config,plugin/plan,tool-webfetch,push-list}.test.ts`. Skipped on purpose, because the
-behaviour is disabled here: the curl/Homebrew/WinGet upgrade tests in `updater-install.test.ts` (5) and the whole
-`PushList` suite in `push-list.test.ts`. `login-alias.test.ts` was rewritten for the new `login`.
+`packages/core/test/{config/config,plugin/plan,tool-webfetch,push-list,preload}.test.ts` and `core/test/preload.ts`,
+`packages/tui/test/{app-lifecycle,component/dialog-update,mini/blocker.responsive,cli/tui/dialog-mcp}.test.tsx`.
+Skipped on purpose, because the behaviour is disabled here: the curl/Homebrew/WinGet upgrade tests in
+`updater-install.test.ts` (5) and the `PushList`, `PushSender` and `PushWatcher` suites.
+
+Known failures that also fail on pristine v2.4.3 on this Windows machine (not ours): in `packages/core`,
+`shell-scan/*`, `tool-search`, `ripgrep`, `config/command-subagent`, `config/reload`, `persistent-pty-daemon`,
+`session-create` (284 tests); in `packages/cli`, "mini handler passes resolved CLI keybinds to the runtime". `login-alias.test.ts` was rewritten for the new `login`.
 
 Left as is on purpose: OpenCode's skill and system prompts (they describe the platform; our `context` hook adds the
 product name), the Go/Console upsell UI (only shown for the `opencode` provider, which no longer loads), internal ids
