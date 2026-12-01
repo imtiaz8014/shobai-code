@@ -203,7 +203,6 @@ function oauth(http: HttpClient.HttpClient, version: string) {
           Effect.timeout("20 seconds"),
         )
         const url = new URL(link.verifyUrl)
-        url.searchParams.set("code", link.code)
         const expiresAt = link.expiresAt ? Date.parse(link.expiresAt) : undefined
         return {
           mode: "auto" as const,
