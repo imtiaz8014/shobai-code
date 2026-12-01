@@ -1,0 +1,173 @@
+import type { Endpoint } from "./server"
+import type {
+  MessageInfo,
+  ModelInfo,
+  ModelRef,
+  PermissionReply,
+  PermissionRequest,
+  PromptFile,
+  ServerEvent,
+  SessionInfo,
+} from "./wire"
+
+/** An HTTP error from the local server. `tag` is the server's `_tag`, such as `UnauthorizedError`. */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly tag: string | undefined,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+
+/** The endpoints the chat panel uses, over plain fetch with the server's Basic auth. */
+export class ApiClient {
+  private readonly authorization: string
+
+  constructor(private readonly endpoint: Endpoint) {
+    this.authorization = "Basic " + Buffer.from(`${endpoint.username}:${endpoint.password}`).toString("base64")
+  }
+
+  info() {
+    return this.request<{ version: string }>("GET", "/api/info")
+  }
+
+  async listSessions(directory: string) {
+    const query = new URLSearchParams({ directory, limit: "50", order: "desc", parentID: "null", archived: "false" })
+    return (await this.request<{ data: SessionInfo[] }>("GET", `/api/session?${query}`)).data
+  }
+
+  async getSession(sessionID: string) {
+    return (await this.request<{ data: SessionInfo }>("GET", `/api/session/${encodeURIComponent(sessionID)}`)).data
+  }
+
+  async createSession(directory: string, model: ModelRef | undefined) {
+    const body = { location: { directory }, ...(model ? { model } : {}) }
+    return (await this.request<{ data: SessionInfo }>("POST", "/api/session", body)).data
+  }
+
+  async messages(sessionID: string) {
+    const query = new URLSearchParams({ order: "desc", limit: "200" })
+    const page = await this.request<{ data: MessageInfo[] }>(
+      "GET",
+      `/api/session/${encodeURIComponent(sessionID)}/message?${query}`,
+    )
+    return [...page.data].reverse()
+  }
+
+  prompt(sessionID: string, text: string, files: PromptFile[]) {
+    return this.request("POST", `/api/session/${encodeURIComponent(sessionID)}/prompt`, {
+      text,
+      ...(files.length > 0 ? { files } : {}),
+    })
+  }
+
+  interrupt(sessionID: string) {
+    return this.request<{ interrupted: boolean }>("POST", `/api/session/${encodeURIComponent(sessionID)}/interrupt`)
+  }
+
+  switchModel(sessionID: string, model: ModelRef) {
+    return this.request("POST", `/api/session/${encodeURIComponent(sessionID)}/model`, { model })
+  }
+
+  async models(directory: string) {
+    return (await this.request<{ data: ModelInfo[] }>("GET", `/api/model?${locationQuery(directory)}`)).data
+  }
+
+  async defaultModel(directory: string) {
+    return (await this.request<{ data: ModelInfo | null }>("GET", `/api/model/default?${locationQuery(directory)}`))
+      .data
+  }
+
+  async permissions(directory: string) {
+    return (
+      await this.request<{ data: PermissionRequest[] }>("GET", `/api/permission/request?${locationQuery(directory)}`)
+    ).data
+  }
+
+  replyPermission(sessionID: string, requestID: string, decision: PermissionReply) {
+    return this.request(
+      "POST",
+      `/api/session/${encodeURIComponent(sessionID)}/permission/${encodeURIComponent(requestID)}/reply`,
+      { decision },
+    )
+  }
+
+  /**
+   * Streams `/api/event` until `signal` aborts or the connection drops. Resolves when the stream ends; the caller
+   * reconnects and refetches, since live deltas missed in between are not replayed.
+   */
+  async events(signal: AbortSignal, onEvent: (event: ServerEvent) => void) {
+    const response = await fetch(this.endpoint.url + "/api/event", {
+      headers: { authorization: this.authorization, accept: "text/event-stream" },
+      signal,
+    })
+    if (!response.ok || !response.body) throw await toError(response)
+    const parser = new SseParser(onEvent)
+    const decoder = new TextDecoder()
+    for await (const chunk of response.body) parser.push(decoder.decode(chunk as Uint8Array, { stream: true }))
+  }
+
+  private async request<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+    const response = await fetch(this.endpoint.url + path, {
+      method,
+      headers: {
+        authorization: this.authorization,
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    if (!response.ok) throw await toError(response)
+    const text = await response.text()
+    return (text ? JSON.parse(text) : undefined) as T
+  }
+}
+
+function locationQuery(directory: string) {
+  return new URLSearchParams({ "location[directory]": directory }).toString()
+}
+
+async function toError(response: Response) {
+  const text = await response.text().catch(() => "")
+  const parsed = (() => {
+    try {
+      return JSON.parse(text) as { _tag?: string; message?: string }
+    } catch {
+      return {}
+    }
+  })()
+  return new ApiError(response.status, parsed._tag, parsed.message ?? (text.slice(0, 300) || response.statusText))
+}
+
+/** Parses a `text/event-stream` body into JSON `data:` payloads, skipping comments such as heartbeats. */
+export class SseParser {
+  private buffer = ""
+
+  constructor(private readonly onEvent: (event: ServerEvent) => void) {}
+
+  push(text: string) {
+    this.buffer += text.replace(/\r\n/g, "\n")
+    const blocks = this.buffer.split("\n\n")
+    this.buffer = blocks.pop() ?? ""
+    blocks.forEach((block) => {
+      const data = block
+        .split("\n")
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(line.startsWith("data: ") ? 6 : 5))
+        .join("\n")
+      if (!data) return
+      const event = parseEvent(data)
+      if (event) this.onEvent(event)
+    })
+  }
+}
+
+function parseEvent(data: string) {
+  try {
+    const parsed = JSON.parse(data) as ServerEvent
+    return typeof parsed.type === "string" && typeof parsed.data === "object" ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
