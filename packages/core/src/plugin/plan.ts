@@ -23,7 +23,8 @@ export const Plugin = define({
   id: "opencode.plan",
   effect: Effect.fn(function* (ctx) {
     const global = yield* Global.Service
-    const directory = path.join(global.home, ".opencode", "plan")
+    // ShobAI Code: plans live apart from an installed opencode's.
+    const directory = path.join(global.home, ".shobai-code", "plan")
     yield* ctx.agent.transform((editor) => {
       editor.update(plan, (item) => {
         item.name = Agent.Name.make("Plan")

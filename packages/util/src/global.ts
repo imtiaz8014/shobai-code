@@ -9,7 +9,8 @@ import { roots } from "#global-roots"
 import { Flock } from "./flock.js"
 import { makeGlobalNode } from "./effect/app-node.js"
 
-const app = "opencode"
+// ShobAI Code: own config, data, cache and state dirs, so it never shares them with an installed opencode.
+const app = "shobai-code"
 const { data, cache, config, state, tmp } = roots(app)
 
 const paths = {

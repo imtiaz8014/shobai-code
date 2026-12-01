@@ -12,7 +12,8 @@
 import os from "node:os"
 import { define } from "@opencode/plugin/effect/plugin"
 import type { IntegrationOAuthMethodRegistration } from "@opencode/plugin/effect/integration"
-import type { SessionHttpResponse } from "@opencode/plugin/effect/session"
+import type { SessionHooks, SessionHttpResponse } from "@opencode/plugin/effect/session"
+import { SystemPart } from "@opencode/ai/effect"
 import { Duration, Effect, Schedule, Schema } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { Credential } from "../../credential.js"
@@ -29,6 +30,13 @@ const methodID = Integration.MethodID.make("device")
 // Shown before sign-in, and while the model list can't be loaded, so a prompt reaches the API and its answer
 // (for example "Run `shobai login`") is what the user sees instead of "no model".
 const placeholder = { id: "shobai/auto-code", name: "ShobAI Auto", context_length: 200_000, max_output_tokens: 32_000 }
+
+const identity = [
+  "# Product",
+  "You are running in ShobAI Code, the terminal coding agent from ShobAI (https://shobai.app), built on OpenCode.",
+  "When the user asks what tool or app this is, call it ShobAI Code. Its command is `shobai`; `shobai login` signs in,",
+  "and usage is paid with ShobAI credits (see https://shobai.app/usage).",
+].join("\n")
 
 const RemoteModel = Schema.Struct({
   id: Schema.String,
@@ -158,6 +166,14 @@ export const ShobAIPlugin = define({
     yield* refresh().pipe(Effect.repeat(Schedule.spaced(Duration.minutes(10))), Effect.forkScoped)
 
     yield* ctx.session.hook("http.response", explain, { providerID })
+
+    // The upstream prompts say "OpenCode"; tell the model which product the user is running.
+    const brand = (event: SessionHooks["context"]) =>
+      Effect.sync(() => {
+        event.system.push(SystemPart.make(identity))
+      })
+    yield* ctx.session.hook("context", brand)
+    yield* ctx.session.hook("compaction", brand)
   }),
 } satisfies PluginInternal.InternalPlugin)
 

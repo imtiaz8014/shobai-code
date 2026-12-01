@@ -8,7 +8,9 @@ import {
 import { resolveThemeColors } from "./resolve"
 import { DEFAULT_THEMES, type Theme, type ThemeV1Json } from "./v1"
 import opencodeClassic from "./assets/v2/opencode-classic.json" with { type: "json" }
-import opencode from "./assets/v2/opencode.json" with { type: "json" }
+// ShobAI Code: the default theme keeps its id "opencode" (the TUI falls back to that id) but uses ShobAI green.
+// shobai.json is generated from opencode.json by shobai/make-theme.ts.
+import opencode from "./assets/v2/shobai.json" with { type: "json" }
 
 export { DEFAULT_THEMES, type Theme, type ThemeV1Json } from "./v1"
 
