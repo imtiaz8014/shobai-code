@@ -123,6 +123,7 @@ import { McpCodeModeDefaultsPlugin } from "./mcp-codemode-defaults.js"
 import { ProviderPlugins } from "./provider.js"
 import { DynamicProviderPlugin } from "./provider/dynamic.js"
 import { OpencodePlugin } from "./provider/opencode.js"
+import { ShobAIPlugin } from "./provider/shobai.js"
 import { WebSearchPlugins } from "./websearch/index.js"
 import { SkillPlugin } from "./skill.js"
 import { McpSkillPlugin } from "./mcp-skill.js"
@@ -222,8 +223,10 @@ const pre = [
   GoalPlugin.Plugin,
   SkillPlugin.Plugin,
   VcsHgPlugin.Plugin,
-  ModelsDevPlugin,
-  ...ProviderPlugins,
+  // ShobAI Code: ShobAI is the only built-in provider. The models.dev catalog and upstream provider plugins
+  // (OpenCode Zen/Console included) stay in the tree for merges but are not loaded. See SHOBAI.md.
+  // SHOBAI_UPSTREAM_PROVIDERS=1 restores the upstream list, for running upstream tests.
+  ...(process.env.SHOBAI_UPSTREAM_PROVIDERS === "1" ? [ModelsDevPlugin, ...ProviderPlugins] : [ShobAIPlugin]),
   ...WebSearchPlugins,
   PatchTool.Plugin,
   ...OptimizePlugin.Plugins,

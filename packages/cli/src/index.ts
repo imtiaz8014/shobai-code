@@ -49,7 +49,7 @@ const kept = set === -1 ? args.length : set + (args[set + 2] === "env" ? 4 : 3)
 const loggedArgs = args.map((arg, index) => (index < kept ? arg : "<redacted>"))
 
 const Handlers = Runtime.handlers(Commands, {
-  $: () => import("./commands/handlers/default"),
+  $: () => import("./commands/handlers/shobai/default"),
   upgrade: () => import("./commands/handlers/upgrade"),
   uninstall: () => import("./commands/handlers/uninstall"),
   acp: () => import("./commands/handlers/acp"),
@@ -62,7 +62,9 @@ const Handlers = Runtime.handlers(Commands, {
     import: () => import("./commands/handlers/auth/import"),
     switch: () => import("./commands/handlers/auth/switch"),
   },
-  login: () => import("./commands/handlers/auth/login"),
+  login: () => import("./commands/handlers/shobai/login"),
+  logout: () => import("./commands/handlers/shobai/logout"),
+  whoami: () => import("./commands/handlers/shobai/whoami"),
   debug: {
     agents: () => import("./commands/handlers/debug/agents"),
     config: () => import("./commands/handlers/debug/config"),

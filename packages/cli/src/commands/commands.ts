@@ -248,11 +248,15 @@ const Root = Spec.make(typeof OPENCODE_CLI_NAME === "string" ? OPENCODE_CLI_NAME
         }),
       ],
     }),
-    Spec.make("login", {
-      description: "Connect an integration (alias for auth login)",
-      hidden: true,
+    // ShobAI Code: `login` signs in to ShobAI (device link) instead of aliasing `auth login`.
+    Spec.make("login", { description: "Sign in to ShobAI in your browser", globalFlags: ServerFlags }),
+    Spec.make("logout", { description: "Sign out of ShobAI on this computer", globalFlags: ServerFlags }),
+    Spec.make("whoami", {
+      description: "Show the ShobAI account this computer is signed in to",
       globalFlags: ServerFlags,
-      params: LoginParams,
+      params: {
+        json: Flag.Boolean("json").pipe(Flag.withDescription("Print the account as JSON"), Flag.withDefault(false)),
+      },
     }),
     Spec.make("mcp", {
       description: "Manage MCP (Model Context Protocol) servers",
