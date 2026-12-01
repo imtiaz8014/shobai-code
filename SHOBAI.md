@@ -8,8 +8,8 @@ Rules for this tree:
 
 - Branch `shobai`, forked from tag `v2.4.3`. `origin` is OpenCode's repo: **never push there.**
 - Keep changes small and in new files where possible (`shobai/`, `packages/core/src/plugin/provider/shobai.ts`,
-  `packages/cli/src/commands/handlers/shobai/`). Every upstream file we touch carries a `ShobAI Code:` comment at
-  the change, so `git grep "ShobAI Code:"` lists them.
+  `packages/cli/src/commands/handlers/shobai/`). `git diff --name-only v2.4.3..shobai` lists every file we touched;
+  logic changes carry a `ShobAI Code:` comment (plain text rebrands don't).
 - `sdks/vscode` belongs to the VS Code builder (separate worktree, branch `shobai-vscode`).
 - Keep OpenCode's `LICENSE`. `NOTICE` says: "ShobAI Code is based on OpenCode (MIT), Copyright (c) 2025 opencode".
 
@@ -32,7 +32,7 @@ Rules for this tree:
 
 | File | Change | Why |
 |---|---|---|
-| `packages/core/src/plugin/internal.ts` | Loads `ShobAIPlugin` instead of `ModelsDevPlugin` + `ProviderPlugins`. `SHOBAI_UPSTREAM_PROVIDERS=1` restores upstream's list. | ShobAI is the only built-in provider; Zen/Console, models.dev and BYO-key providers are off. Users can still define a provider in config (`ConfigProviderPlugin` / `DynamicProviderPlugin` are untouched). |
+| `packages/core/src/plugin/internal.ts` | Loads `ShobAIPlugin` instead of `ModelsDevPlugin` + `ProviderPlugins`. `SHOBAI_UPSTREAM_PROVIDERS=1` restores upstream's list, but only under `bun test` (`NODE_ENV=test`), never in a shipped binary. | ShobAI is the only built-in provider; Zen/Console, models.dev and BYO-key providers are off. Users can still define a provider in config (`ConfigProviderPlugin` / `DynamicProviderPlugin` are untouched). |
 | `packages/core/src/models-dev.ts` | `fetch` defaults to `false`. | No background fetch of `models.opencode.ai`; the bundled snapshot still serves lookups. |
 | `packages/core/src/config/discovery.ts` | Also reads `shobai.json(c)` and `.shobai/`. | Our own config names next to OpenCode's. |
 | `packages/core/src/plugin/plan.ts` | Plans in `~/.shobai-code/plan`. | Don't share files with an installed opencode. |
@@ -43,11 +43,19 @@ Rules for this tree:
 | `packages/cli/src/index.ts` | Handlers for `login`/`logout`/`whoami` and the wrapped TUI entry. | New commands. |
 | `packages/cli/src/commands/commands.ts` | `login` is ShobAI sign-in (was a hidden alias of `auth login`); new `logout`, `whoami`; descriptions say ShobAI Code. | Commands from the plan. |
 | `packages/cli/src/services/updater.ts` | Update checks read `registry.npmjs.org/@shobai/code/latest` (or `SHOBAI_NPM_REGISTRY`); `@shobai/code` counts as an npm install; curl/brew/winget upgrades are refused with npm instructions; messages say ShobAI Code. | Auto-update must never install OpenCode's binary. |
+| `packages/cli/src/services/service-config.ts` | Background service default port 0xC5B0 (Windows 0x75B0) instead of opencode's 0xC0DE. | Never contend with an installed opencode's service. |
 | `packages/cli/script/build.ts` | Binary `shobai`, packages `@shobai/code-<os>-<arch>`, user agent `shobai-code/…`, `SHOBAI_TARGETS` to build a list of targets. | Build our package names. |
 | `packages/tui/src/logo.ts` | "shobai" wordmark. | Branding. |
 | `packages/tui/src/theme/index.ts` | Default theme reads `shobai.json` (theme id stays `opencode`, which the TUI uses as its fallback id). | Brand colours. |
 | `packages/tui/src/app.tsx`, `attention.ts`, `component/dialog-update.tsx`, `component/error-component.tsx`, `component/terminal-pane.tsx`, `config/index.tsx`, `mini/footer.permission.tsx`, `mini/footer.prompt.tsx`, `mini/runtime.lifecycle.ts`, `routes/session/permission.tsx`, `util/error-details.ts` | "OpenCode" → "ShobAI Code" in visible text; docs link → `shobai.app/code`; crash reports → `github.com/imtiaz8014/shobai-code/issues`. | Branding; crash reports must not go to OpenCode. |
 | `packages/cli/src/acp/{service,error,translate}.ts`, `commands/handlers/{default,pair,uninstall,upgrade}.ts`, `services/update-preflight.tsx` | Visible text says ShobAI Code; ACP terminal-auth runs `shobai login`. | Branding. |
+
+Tests changed to match (expected names only): `packages/cli/test/{acp/error,acp/session,debug-config,debug-heap-dump,
+debug-paths,login-alias,mini,pair-remote-consent,server-connection,service-config,service-lifecycle,service,
+updater-install,upgrade}.test.ts`, `packages/client/test/service-fallback.test.ts`, `packages/util/test/global.test.ts`,
+`packages/core/test/{config/config,plugin/plan,tool-webfetch,push-list}.test.ts`. Skipped on purpose, because the
+behaviour is disabled here: the curl/Homebrew/WinGet upgrade tests in `updater-install.test.ts` (5) and the whole
+`PushList` suite in `push-list.test.ts`. `login-alias.test.ts` was rewritten for the new `login`.
 
 Left as is on purpose: OpenCode's skill and system prompts (they describe the platform; our `context` hook adds the
 product name), the Go/Console upsell UI (only shown for the `opencode` provider, which no longer loads), internal ids
@@ -76,8 +84,12 @@ powershell -File shobai\installer\build.ps1   # -> dist\shobai\shobai-code-setup
   (e.g. `linux-x64-musl`, `windows-arm64`) and `pack.ts` picks them up.
 - Without `--skip-install`, the build first runs `bun install --os=* --cpu=* --libc=*` for the native TUI and pty
   packages of every platform. On this machine they were already installed and that step hung (a running `shobai`
-  or `bun test` holds native files open), so the build was run with `--skip-install`. Use the install step on a
-  fresh clone or CI, and don't commit the `bun.lock` change it can make.
+  or `bun test` holds native files open), so the build was run with `--skip-install`. That only worked after copying
+  the one missing native package, `@ff-labs/fff-bin-darwin-x64@0.10.5`, by hand into
+  `node_modules/.bun/@ff-labs+fff-bin-darwin-x64@0.10.5/node_modules/@ff-labs/fff-bin-darwin-x64` (from `npm pack`).
+  Use the install step on a fresh clone or CI, and don't commit the `bun.lock` change it can make.
+- Stop any running `shobai` from `dist` first (`shobai service stop`): the build deletes `dist` and fails with EPERM
+  while the background server's exe is in use.
 - npm layout (same as OpenCode's): `@shobai/code` has `bin: { shobai: ./bin/shobai.exe }` (a stub) and a
   `postinstall` that copies the right binary from the matching `@shobai/code-<os>-<arch>` optional dependency.
   Platform names follow OpenCode's (`windows`, not `win32`), which `postinstall.mjs` relies on.
@@ -113,8 +125,8 @@ git merge v2.5.0            # always a release tag, never `dev`
 - `GET /v1/code/me`, `DELETE /v1/code/devices/current`, `GET /v1/code/models` (`shobai/auto-code` default,
   `shobai/frontier-code`);
 - `POST /v1/code/chat/completions`, streaming or not. If the newest user message asks to read a file
-  ("read hello.txt"), it first answers with a tool call (OpenCode 2 uses Code Mode: an `execute` call with
-  `return await tools.read({ path })`; a plain `read` tool if one is offered), then with the file's first line.
+  ("read hello.txt"), it first answers with a tool call (the plain `read` tool in release builds; in dev/source runs,
+  where Code Mode is on, an `execute` call with `return await tools.read({ path })`), then with the file's first line.
   Streams end with a usage chunk (`prompt_tokens`, `completion_tokens`, `cached_tokens`) and `[DONE]`;
 - errors on demand: `#401`, `#402`, `#403`, `#429` or `#503` in the prompt, `MOCK_FAIL=402` for every completion,
   or `POST /__mock/fail {"status":402}` for the next one;
@@ -138,7 +150,7 @@ $shobai = "C:\Users\Admin\shobai-code-cli\packages\cli\dist\code-windows-x64\bin
 mkdir -Force "$t\project" | Out-Null; Set-Content "$t\project\hello.txt" "The secret word is papaya."
 cd "$t\project"
 & $shobai run --auto "Please read hello.txt and tell me its first line"
-#   ⚙ execute {"code":"return await tools.read({ path: \"hello.txt\" })"}
+#   → Read hello.txt
 #   I read the file. Its first line is: The secret word is papaya.
 & $shobai run "test #402"                         # Error: You're out of credits: http://127.0.0.1:4555/usage
 & $shobai run "test #403"                         # Error: ShobAI Code needs Plus or above: …/pricing

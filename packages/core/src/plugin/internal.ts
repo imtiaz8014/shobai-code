@@ -225,8 +225,10 @@ const pre = [
   VcsHgPlugin.Plugin,
   // ShobAI Code: ShobAI is the only built-in provider. The models.dev catalog and upstream provider plugins
   // (OpenCode Zen/Console included) stay in the tree for merges but are not loaded. See SHOBAI.md.
-  // SHOBAI_UPSTREAM_PROVIDERS=1 restores the upstream list, for running upstream tests.
-  ...(process.env.SHOBAI_UPSTREAM_PROVIDERS === "1" ? [ModelsDevPlugin, ...ProviderPlugins] : [ShobAIPlugin]),
+  // SHOBAI_UPSTREAM_PROVIDERS=1 restores the upstream list under `bun test` only (NODE_ENV=test), for upstream tests.
+  ...(process.env.SHOBAI_UPSTREAM_PROVIDERS === "1" && process.env.NODE_ENV === "test"
+    ? [ModelsDevPlugin, ...ProviderPlugins]
+    : [ShobAIPlugin]),
   ...WebSearchPlugins,
   PatchTool.Plugin,
   ...OptimizePlugin.Plugins,
