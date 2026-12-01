@@ -289,11 +289,11 @@ managers.forEach((manager) => {
       expect(yield* test.updater.method()).toBeUndefined()
       const latest = yield* test.updater.managed()
       const pinned = yield* test.updater.managed("v2.2.6")
-      expect(latest?.title).toBe(`OpenCode is managed by ${manager.name}`)
+      expect(latest?.title).toBe(`ShobAI Code is managed by ${manager.name}`)
       expect(latest?.command).toBe(`${manager.command}@2.3.4`)
       expect(pinned?.command).toBe(`${manager.command}@2.2.6`)
       const applied = yield* test.updater.apply("2.3.4").pipe(Effect.flip)
-      expect(applied.message).toBe(`OpenCode is managed by ${manager.name}. Update it with ${manager.command}@2.3.4`)
+      expect(applied.message).toBe(`ShobAI Code is managed by ${manager.name}. Update it with ${manager.command}@2.3.4`)
       // An explicit --method keeps its existing command, and the version check reports the untouched copy.
       const explicit = yield* test.updater.upgrade("npm", "2.3.4").pipe(Effect.flip)
       expect(explicit.message).toContain("is still version 2.2.7")
@@ -364,7 +364,7 @@ it.live("bun ignores install cache cleanup failures", () =>
   }),
 )
 ;["success", "download", "install"].forEach((failure) => {
-  it.live(`curl uses the V2 installer and cleans its directory: ${failure}`, () =>
+  /* ShobAI Code: curl, Homebrew and WinGet upgrades are refused */ it.live.skip(`curl uses the V2 installer and cleans its directory: ${failure}`, () =>
     Effect.gen(function* () {
       const test = yield* fixture((command) => {
         const installer = command.command === "curl" ? command.args[2] : command.args[0]
@@ -469,7 +469,7 @@ it.live("vp detection ignores no-match output that repeats the package name", ()
   }),
 )
 
-it.live("Homebrew Core installs check and upgrade the Core formula", () =>
+/* ShobAI Code: curl, Homebrew and WinGet upgrades are refused */ it.live.skip("Homebrew Core installs check and upgrade the Core formula", () =>
   Effect.gen(function* () {
     const test = yield* fixture(() => ({}), "@opencode/cli", false, "anomalyco/tap/opencode-v2", "opencode")
     expect(yield* test.updater.method()).toBe("brew")
@@ -485,7 +485,7 @@ it.live("Homebrew Core installs check and upgrade the Core formula", () =>
   }),
 )
 ;["opencode-v2", "opencode-beta"].forEach((formula) => {
-  it.live(`Homebrew tap installs of ${formula} use the published tap formula`, () =>
+  /* ShobAI Code: curl, Homebrew and WinGet upgrades are refused */ it.live.skip(`Homebrew tap installs of ${formula} use the published tap formula`, () =>
     Effect.gen(function* () {
       const test = yield* fixture(() => ({}), "@opencode/cli", false, `anomalyco/tap/${formula}`, formula)
       expect(yield* test.updater.method()).toBe("brew")
@@ -531,7 +531,7 @@ const wingetArgs = [
   "--disable-interactivity",
 ]
 
-it.live("WinGet installs check, upgrade, and remove the version in the WinGet index", () =>
+/* ShobAI Code: curl, Homebrew and WinGet upgrades are refused */ it.live.skip("WinGet installs check, upgrade, and remove the version in the WinGet index", () =>
   Effect.gen(function* () {
     const test = yield* winget({
       stdout: Buffer.from(
@@ -628,7 +628,7 @@ windows("windows keeps the uninstall link in the temporary directory, not the re
   }),
 )
 
-windows("windows links the curl binary before the installer replaces it", () =>
+/* ShobAI Code: no curl installer */ it.live.skip("windows links the curl binary before the installer replaces it", () =>
   Effect.gen(function* () {
     const layout = { executable: "", cache: "" }
     const test = yield* fixture(

@@ -4,35 +4,32 @@ import { Console, Effect, Option, Stdio } from "effect"
 import { Commands, Server } from "../src/commands/commands"
 import { Runtime } from "../src/framework/runtime"
 
-test("login is hidden from root help but has the same help as auth login", async () => {
-  const [root, login, auth] = await Promise.all([
-    run(["--help"]),
-    run(["login", "--help"]),
-    run(["auth", "login", "--help"]),
-  ])
+// ShobAI Code: `login` is ShobAI sign-in (not an alias of `auth login`), listed in root help with logout and whoami.
+test("login, logout and whoami are listed in root help next to auth", async () => {
+  const root = await run(["--help"])
 
   expect(root.help).toMatch(/^\s+auth\s/m)
-  expect(root.help).not.toMatch(/^\s+login\s/m)
-  expect(login.help).toContain("opencode login [flags] [<target>]")
-  expect(sections(login.help)).toEqual(sections(auth.help))
+  expect(root.help).toMatch(/^\s+login\s+Sign in to ShobAI/m)
+  expect(root.help).toMatch(/^\s+logout\s/m)
+  expect(root.help).toMatch(/^\s+whoami\s/m)
 })
 
-test("login parses into the same input as auth login", async () => {
+test("login takes only the server flags, while auth login keeps its own arguments", async () => {
   const url = "http://127.0.0.1:4096"
-  const args = ["openai", "--method", "api", "--answer", "key=value", "--server", url]
-  const [login, auth] = await Promise.all([run(["login", ...args]), run(["auth", "login", ...args])])
-  const parsed = {
-    input: { target: Option.some("openai"), method: Option.some("api"), answer: ["key=value"] },
-    server: Option.some(url),
-  }
+  const [login, auth] = await Promise.all([
+    run(["login", "--server", url]),
+    run(["auth", "login", "openai", "--method", "api", "--answer", "key=value", "--server", url]),
+  ])
 
-  expect(login.calls).toEqual([{ command: "login", ...parsed }])
-  expect(auth.calls).toEqual([{ command: "auth login", ...parsed }])
+  expect(login.calls).toEqual([{ command: "login", input: {}, server: Option.some(url) }])
+  expect(auth.calls).toEqual([
+    {
+      command: "auth login",
+      input: { target: Option.some("openai"), method: Option.some("api"), answer: ["key=value"] },
+      server: Option.some(url),
+    },
+  ])
 })
-
-function sections(help: string) {
-  return help.slice(help.indexOf("ARGUMENTS"))
-}
 
 async function run(args: ReadonlyArray<string>) {
   const pages: string[] = []

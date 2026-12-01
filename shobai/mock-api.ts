@@ -304,7 +304,8 @@ function firstLine(result: string) {
   const line = value
     .split(/\r?\n/)
     .map((item) => item.replace(/^\s*\d+[:|\t]\s?/, "").trim())
-    .find((item) => item && !item.startsWith("<"))
+    // Skip the read tool's own header ("Read file x, lines 1-2") and XML-style wrappers.
+    .find((item) => item && !item.startsWith("<") && !/^Read (file|directory)\b/i.test(item))
   return line ?? value.slice(0, 120)
 }
 
