@@ -1,0 +1,8 @@
+ShobAI Code is installed.
+
+Open a NEW terminal window (so it sees the updated PATH), then run:
+
+  shobai login     sign in to ShobAI in your browser
+  shobai           start ShobAI Code in the current folder
+
+ShobAI Code needs the Plus plan or above: https://shobai.app/pricing
