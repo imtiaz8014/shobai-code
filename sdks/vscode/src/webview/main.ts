@@ -119,9 +119,14 @@ function renderOverlay(state: ViewState) {
   messages.hidden = connection.status !== "ready"
   if (connection.status === "idle" || connection.status === "starting")
     return overlay.replaceChildren(h("div", { class: "status" }, "Starting ShobAI Code…"))
+  if (connection.status === "installing") {
+    return overlay.replaceChildren(
+      h("div", { class: "status" }, `Setting up ShobAI Code (one-time download): ${connection.percent}%`),
+    )
+  }
   if (connection.status === "missing-cli") {
     return overlay.replaceChildren(
-      h("div", { class: "status" }, `The ShobAI Code CLI (${connection.command}) isn't installed or isn't on PATH.`),
+      h("div", { class: "status" }, `Couldn't find or set up the ShobAI Code CLI (${connection.command}).`),
       h(
         "div",
         { class: "actions" },

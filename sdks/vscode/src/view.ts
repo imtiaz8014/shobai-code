@@ -61,6 +61,7 @@ export type ViewModel = { key: string; name: string }
 export type ConnectionState =
   | { status: "idle" }
   | { status: "starting" }
+  | { status: "installing"; percent: number }
   | { status: "ready" }
   | { status: "missing-cli"; command: string }
   | { status: "error"; message: string }

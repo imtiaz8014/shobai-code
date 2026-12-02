@@ -2,16 +2,13 @@
 
 ShobAI's coding agent inside VS Code, Cursor and Windsurf. ShobAI Code is for ShobAI Plus and above, and it uses your ShobAI credits.
 
-## Prerequisites
+## Getting started
 
-Install the ShobAI Code CLI and sign in. The steps are at [shobai.app/code](https://shobai.app/code):
+1. Install the extension and open a folder.
+2. Open the ShobAI Code panel. The first time, the extension downloads the ShobAI Code CLI for your computer (about 100 MB, once). You don't need npm.
+3. Click **Sign in to ShobAI** and approve the sign-in in your browser.
 
-```sh
-npm i -g @shobai/code
-shobai login
-```
-
-If the CLI isn't on your `PATH`, set `shobaiCode.path` to its full path.
+The `shobai` command then also works in VS Code's terminal. To use it in other terminals too, install it with `npm i -g @shobai/code` (the extension uses that copy when it's there). More at [shobai.app/code](https://shobai.app/code).
 
 ## Features
 
@@ -39,7 +36,7 @@ The panel starts a private local server (`shobai serve`) for the window. It stop
 
 | Setting             | Default   | What it does                                                                           |
 | ------------------- | --------- | -------------------------------------------------------------------------------------- |
-| `shobaiCode.path`   | `shobai`  | The CLI: a command on `PATH`, or a full path.                                          |
+| `shobaiCode.path`   | `shobai`  | The CLI: `shobai` uses one on `PATH` or sets one up for you; or give a full path.      |
 | `shobaiCode.server` | `private` | `private` starts a server for this window. `service` uses the CLI's background server. |
 
 ## Development

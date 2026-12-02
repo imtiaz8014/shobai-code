@@ -4,8 +4,7 @@ import { readFile } from "node:fs/promises"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import { ApiClient, ApiError } from "./client"
-import { resolveCli } from "./cli"
-import { CLI_COMMAND, DIFF_SCHEME, PROVIDER_ID } from "./constants"
+import { DIFF_SCHEME, PROVIDER_ID } from "./constants"
 import { applyPatch, reversePatch } from "./patch"
 import { attachService, startPrivateServer, type PrivateServer } from "./server"
 import { Transcript, classifyError, toolDiffs } from "./transcript"
@@ -23,6 +22,8 @@ import type {
 type Actions = {
   signIn(): Promise<vscode.Terminal | undefined>
   install(): void
+  /** Finds the CLI, setting up the extension's own copy if needed; `command` is undefined when there is none. */
+  cli(onProgress?: (percent: number) => void): Promise<{ command: string | undefined; configured: string }>
 }
 
 /** The chat panel: a webview view backed by a local ShobAI Code server. */
@@ -105,8 +106,9 @@ export class ChatPanel implements vscode.WebviewViewProvider, vscode.Disposable 
     const folder = vscode.workspace.workspaceFolders?.[0]
     if (!folder) return this.setConnection({ status: "error", message: "Open a folder to use ShobAI Code." })
     this.directory = normalizeDirectory(folder.uri.fsPath)
-    const configured = vscode.workspace.getConfiguration("shobaiCode").get<string>("path") || CLI_COMMAND
-    const command = resolveCli(configured)
+    const { command, configured } = await this.actions.cli((percent) =>
+      this.setConnection({ status: "installing", percent }),
+    )
     if (!command) return this.setConnection({ status: "missing-cli", command: configured })
     this.setConnection({ status: "starting" })
     try {

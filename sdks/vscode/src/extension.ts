@@ -1,12 +1,95 @@
 import * as vscode from "vscode"
+import path from "node:path"
 import { ChatPanel } from "./chat"
 import { resolveCli, terminalCommand } from "./cli"
-import { CALLER_ENV, CLI_COMMAND, INSTALL_URL, LOGIN_TERMINAL_NAME, TERMINAL_NAME, VIEW_ID } from "./constants"
+import {
+  CALLER_ENV,
+  CLI_COMMAND,
+  CLI_VERSION,
+  INSTALL_URL,
+  LOGIN_TERMINAL_NAME,
+  TERMINAL_NAME,
+  VIEW_ID,
+} from "./constants"
+import { installManagedCli, managedCli, managedDir } from "./managed"
 
 export function activate(context: vscode.ExtensionContext) {
+  const storage = context.globalStorageUri.fsPath
+  let installing: Promise<string | undefined> | undefined
+
+  // Integrated terminals find the extension's own copy of `shobai` too, once it is set up.
+  const exposeManaged = () => {
+    const dir = managedDir(storage, CLI_VERSION)
+    context.environmentVariableCollection.description = "Adds the ShobAI Code CLI to PATH"
+    context.environmentVariableCollection.prepend("PATH", dir + path.delimiter)
+  }
+  if (managedCli(storage, CLI_VERSION)) exposeManaged()
+
+  /**
+   * The CLI to run: the `shobaiCode.path` setting or `shobai` on PATH when installed, otherwise the extension's own
+   * copy, downloaded once from npm. Undefined when a custom path is set but missing, or the download failed.
+   */
+  async function findCli(onProgress?: (percent: number) => void) {
+    const configured = vscode.workspace.getConfiguration("shobaiCode").get<string>("path") || CLI_COMMAND
+    const found = resolveCli(configured)
+    if (found) return { command: found, configured }
+    if (configured !== CLI_COMMAND) return { command: undefined, configured }
+    const managed = managedCli(storage, CLI_VERSION)
+    if (managed) return { command: managed, configured: managed }
+    installing ??= Promise.resolve(downloadCli(onProgress)).finally(() => (installing = undefined))
+    const downloaded = await installing
+    return { command: downloaded, configured: downloaded ?? configured }
+  }
+
+  function downloadCli(onProgress?: (percent: number) => void) {
+    return vscode.window.withProgress(
+      {
+        location: vscode.ProgressLocation.Notification,
+        title: "Setting up ShobAI Code (one-time download)",
+        cancellable: true,
+      },
+      async (progress, token) => {
+        const abort = new AbortController()
+        token.onCancellationRequested(() => abort.abort())
+        let shown = 0
+        try {
+          const file = await installManagedCli({
+            storage,
+            version: CLI_VERSION,
+            signal: abort.signal,
+            progress: (done, total) => {
+              if (!total) return
+              const percent = Math.floor((done / total) * 100)
+              if (percent <= shown) return
+              progress.report({ increment: percent - shown, message: `${percent}%` })
+              shown = percent
+              onProgress?.(percent)
+            },
+          })
+          exposeManaged()
+          return file
+        } catch (error) {
+          if (!abort.signal.aborted) showDownloadFailed(error)
+          return undefined
+        }
+      },
+    )
+  }
+
+  function showDownloadFailed(error: unknown) {
+    const reason = error instanceof Error ? error.message : String(error)
+    void vscode.window
+      .showErrorMessage(`Couldn't set up ShobAI Code: ${reason}`, "Retry", "Install steps")
+      .then((choice) => {
+        if (choice === "Retry") void panel.restart()
+        if (choice === "Install steps") void vscode.env.openExternal(vscode.Uri.parse(INSTALL_URL))
+      })
+  }
+
   const panel = new ChatPanel(context, {
     signIn: () => runInTerminal(LOGIN_TERMINAL_NAME, ["login"]),
     install: showInstall,
+    cli: findCli,
   })
 
   context.subscriptions.push(
@@ -49,8 +132,7 @@ export function activate(context: vscode.ExtensionContext) {
   }
 
   async function createTerminal(name: string, args: string[], location?: vscode.TerminalEditorLocationOptions) {
-    const configured = vscode.workspace.getConfiguration("shobaiCode").get<string>("path") || CLI_COMMAND
-    const command = resolveCli(configured)
+    const { command, configured } = await findCli()
     if (!command) {
       showInstall()
       return undefined
@@ -73,7 +155,7 @@ export function activate(context: vscode.ExtensionContext) {
 function showInstall() {
   void vscode.window
     .showErrorMessage(
-      "ShobAI Code CLI not found. Install it with `npm i -g @shobai/code`, then sign in with `shobai login`. If it's installed elsewhere, set `shobaiCode.path`.",
+      "ShobAI Code CLI not found. Check `shobaiCode.path` in settings (leave it as `shobai` to let the extension set it up), or install it with `npm i -g @shobai/code`.",
       "Install steps",
       "Open settings",
     )
