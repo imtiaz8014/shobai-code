@@ -278,6 +278,8 @@ export function Session(props: {
   createEffect(() => {
     if (local.permission.mode !== "autoaccept") return
     permissions().forEach((request) => {
+      // ShobAI Code: reads that ask are reads of secret files such as .env; auto accept leaves those to the user.
+      if (request.action === "read") return
       if (autoApproved.has(request.id)) return
       autoApproved.add(request.id)
       void data.session.permission

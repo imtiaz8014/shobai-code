@@ -424,7 +424,7 @@ export class ChatTab implements vscode.Disposable {
         {
           modal: true,
           detail:
-            "ShobAI Code will edit files and run commands without asking. Rules that block actions, such as Plan mode's no-edits rule, still apply. Use it only in a project you trust and can restore (for example with git).",
+            "ShobAI Code will edit files and run commands without asking. Plan mode still makes no changes, and reading secret files such as .env still asks. Use it only in a project you trust and can restore (for example with git).",
         },
         confirm,
       )

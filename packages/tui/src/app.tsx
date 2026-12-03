@@ -1051,7 +1051,7 @@ function App() {
                 title: next === "autoaccept" ? "Auto accept on" : "Ask before changes",
                 message:
                   next === "autoaccept"
-                    ? "Edits and commands run without asking. Rules that block actions still apply. /permissions or Ctrl+X P to ask again."
+                    ? "Edits and commands run without asking; reading secret files such as .env still asks. /permissions or Ctrl+X P to ask again."
                     : "ShobAI Code asks before it edits files or runs commands.",
                 variant: next === "autoaccept" ? "warning" : "info",
               }),

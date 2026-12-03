@@ -10,7 +10,8 @@ describe("autoApproves", () => {
     for (const action of ["shell", "external_directory", "webfetch", "read"])
       expect(autoApproves("edits", action)).toBe(false)
   })
-  test("bypass approves every request", () => {
+  test("bypass approves every request but secret-file reads", () => {
     for (const action of ["edit", "shell", "external_directory", "webfetch"]) expect(autoApproves("bypass", action)).toBe(true)
+    expect(autoApproves("bypass", "read")).toBe(false)
   })
 })
