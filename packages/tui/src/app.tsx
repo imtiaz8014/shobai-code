@@ -163,6 +163,7 @@ const appBindingCommands = [
   "agent.cycle.reverse",
   "variant.cycle",
   "variant.list",
+  "permission.toggle",
   "speed.cycle",
   "speed.list",
   "provider.connect",
@@ -1025,6 +1026,37 @@ function App() {
             })
           }
           dialog.replace(() => <DialogVariant />)
+        },
+      },
+      {
+        // ShobAI Code: the permission setting from /settings, one keypress or click away.
+        name: "permission.toggle",
+        title: "Switch permissions (ask / auto accept)",
+        category: "Session",
+        slash: { name: "permissions", aliases: ["auto"] },
+        run: () => {
+          if (args.auto)
+            return toast.show({
+              title: "Auto accept is on for this run",
+              message: "It was started with --auto. Start shobai without --auto to choose.",
+              variant: "info",
+            })
+          const next = config.data.session.permissions === "autoaccept" ? "prompt" : "autoaccept"
+          void config
+            .update((draft) => {
+              draft.session = { ...(draft.session ?? {}), permissions: next }
+            })
+            .then(() =>
+              toast.show({
+                title: next === "autoaccept" ? "Auto accept on" : "Ask before changes",
+                message:
+                  next === "autoaccept"
+                    ? "Edits and commands run without asking. Rules that block actions still apply. /permissions or Ctrl+X P to ask again."
+                    : "ShobAI Code asks before it edits files or runs commands.",
+                variant: next === "autoaccept" ? "warning" : "info",
+              }),
+            )
+            .catch(toast.error)
         },
       },
       // Only for a model that has other speeds, so nothing about speeds shows for the rest.

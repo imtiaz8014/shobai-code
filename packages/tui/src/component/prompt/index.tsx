@@ -1930,6 +1930,9 @@ export function Prompt(props: PromptProps) {
                 agentAlpha={agentMetaAlpha()}
                 modelAlpha={modelMetaAlpha()}
                 variantAlpha={variantMetaAlpha()}
+                onModelClick={() => keymap.dispatch("model.list")}
+                onVariantClick={() => keymap.dispatch("variant.list")}
+                onAutoClick={() => keymap.dispatch("permission.toggle")}
               />
             </box>
           </box>

@@ -2,7 +2,7 @@
   "name": "shobai-code",
   "displayName": "ShobAI Code",
   "description": "ShobAI's coding agent in VS Code: a chat panel with diffs and approvals, plus the shobai CLI in a terminal.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "shobai",
   "repository": {
     "type": "git",

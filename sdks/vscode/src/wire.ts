@@ -21,6 +21,8 @@ export type ModelInfo = {
   enabled: boolean
   status?: string
   limit?: { context?: number }
+  /** Effort levels and other variants, such as `{ id: "high" }`. */
+  variants?: { id: string }[]
 }
 
 export type TokenUsage = { input: number; output: number; reasoning: number; cache: { read: number; write: number } }

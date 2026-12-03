@@ -110,6 +110,23 @@ export function PromptFooter(props: {
             </text>
           </Match>
         </Switch>
+        {/* ShobAI Code: the model picker, so nobody has to know /models. */}
+        <Switch>
+          <Match when={props.showDetails && layout().shortcuts && dimensions().width >= 72 && shortcut("model.list")}>
+            {(key) => (
+              <text
+                fg={interactive() ? props.context.theme.text.base : props.context.theme.text.action.primary.disabled}
+                attributes={interactive() ? 0 : TextAttributes.DIM}
+                wrapMode="none"
+                flexShrink={0}
+                onMouseUp={() => props.context.keymap.dispatch("model.list")}
+              >
+                {key()}{" "}
+                <span style={interactive() ? { fg: props.context.theme.text.muted } : {}}>models</span>
+              </text>
+            )}
+          </Match>
+        </Switch>
         <Show when={props.showDetails && layout().shortcuts}>
           <text
             fg={interactive() ? props.context.theme.text.base : props.context.theme.text.action.primary.disabled}

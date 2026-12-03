@@ -178,6 +178,7 @@ export const Definitions = {
   "agent.cycle.reverse": keybind("none", "Previous agent"),
   "variant.cycle": keybind("ctrl+t", "Cycle model variants"),
   "variant.list": keybind("none", "List model variants"),
+  "permission.toggle": keybind("<leader>p", "Switch between asking for permission and auto accepting"),
   "speed.cycle": keybind("none", "Cycle model speeds"),
   "speed.list": keybind("none", "List model speeds"),
 

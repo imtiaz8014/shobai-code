@@ -1123,3 +1123,37 @@ body.tab footer {
 .menu-item > .icon:last-child:not(:first-child) {
   margin-left: auto;
 }
+
+/* 0.4: permissions, effort, compact */
+
+button.tool-button.access.edits {
+  color: var(--brand);
+}
+
+button.tool-button.access.bypass {
+  color: var(--vscode-errorForeground, #f14c4c);
+  background: color-mix(in srgb, var(--vscode-errorForeground, #f14c4c) 12%, transparent);
+}
+
+.composer:has(.access.bypass) {
+  border-color: color-mix(in srgb, var(--vscode-errorForeground, #f14c4c) 55%, transparent);
+}
+
+button.context-meter {
+  border: 0;
+  background: transparent;
+  border-radius: 6px;
+  height: 24px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+button.context-meter:hover {
+  background: var(--soft);
+  color: var(--vscode-foreground);
+}
+
+.toolbar {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}

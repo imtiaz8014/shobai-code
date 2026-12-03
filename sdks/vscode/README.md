@@ -30,9 +30,12 @@ Each chat opens in its own editor tab, and open tabs come back after VS Code res
 - **Approvals:** when the agent asks to edit a file or run a command, choose **Allow once**, **Always allow** or **Deny**.
 - **Modes:** **Build** reads, edits files and runs commands; **Plan** only reads and plans. Switch with the mode button under the message box, or `Shift+Tab`.
 - **Model:** pick any model your plan includes from the model button under the message box.
+- **Effort:** for models that think (DeepSeek V4 Flash, Kimi K2.6, GPT-6.1 Terra, Claude Opus 5.5), choose Low, Medium or High next to the model. Higher effort thinks longer and uses more credits.
+- **Permissions:** the shield button under the message box. **Ask before changes** (the default) asks before every edit and command; **Auto-accept edits** makes edits at once and still asks before commands; **Bypass permissions** runs edits and commands without asking, after you confirm. Rules that block actions, such as Plan mode's no-edits rule, apply in every mode. A chat reopened after a restart goes back to asking.
+- **Add (+):** add files or a folder with VS Code's file picker, search the project, include or leave out the current file, or compact the chat.
 - **Slash commands:** type `/` for `/new`, `/model`, `/compact` (summarise the chat to free up context), `/build`, `/plan`, `/init` (write AGENTS.md notes about the project) and `/review` (review your changes).
 - **Files:** type `@` to search the project and add files to your message.
-- **Context:** a small ring shows how full the model's context is. `/compact` frees it up.
+- **Context:** a small ring shows how full the model's context is. Click it (or use `/compact`) to free it up.
 - **Copy:** copy a whole reply, or one code block.
 - **Stop:** stop a running reply with the stop button.
 - **Sign-in and account messages:** if you're signed out, **Sign in to ShobAI** runs `shobai login` in a terminal. Messages about credits, your plan or rate limits show as they come from ShobAI, with a link where one helps.
@@ -41,7 +44,9 @@ The sidebar and chat tabs share one private local server (`shobai serve`) for th
 
 ### Terminal
 
-- **Switch model:** in the `shobai` terminal, type `/models` (or press `Ctrl+X` then `M`).
+- **Switch model:** click the model name under the prompt, type `/models`, or press `Ctrl+X` then `M`.
+- **Effort:** click the effort level, type `/effort`, or press `Ctrl+T` to cycle it (models that think).
+- **Permissions:** `/permissions` or `Ctrl+X` then `P` switches between asking and auto accepting; `auto` shows under the prompt while it's on.
 - **Quick launch:** `Ctrl+Esc` (`Cmd+Esc` on Mac) opens `shobai` in a split terminal, or focuses the one already open.
 - **New tab:** `Ctrl+Shift+Esc` (`Cmd+Shift+Esc` on Mac), or the ShobAI Code button in the editor title bar, opens another `shobai` terminal.
 - **File references:** `Ctrl+Alt+K` (`Cmd+Alt+K` on Mac) inserts a reference to the current file or selection into the `shobai` terminal, for example `@src/app.ts#37-42`.

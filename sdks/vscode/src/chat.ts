@@ -6,9 +6,10 @@ import { pathToFileURL } from "node:url"
 import { ApiError, type ApiClient } from "./client"
 import { errorMessage, viewSession, type Connection } from "./connection"
 import { CHAT_VIEW_TYPE, DIFF_SCHEME } from "./constants"
+import { autoApproves } from "./access"
 import { applyPatch, reversePatch } from "./patch"
 import { Transcript, toolDiffs } from "./transcript"
-import type { HostMessage, ViewCommand, ViewFileDiff, ViewModel, ViewPermission, ViewState, WebviewMessage } from "./view"
+import type { AccessMode, HostMessage, ViewCommand, ViewFileDiff, ViewModel, ViewPermission, ViewState, WebviewMessage } from "./view"
 import type { CommandInfo, ModelInfo, ModelRef, PermissionRequest, PromptFile, ServerEvent, SessionInfo } from "./wire"
 
 export type ChatActions = {
@@ -81,6 +82,10 @@ export class ChatTab implements vscode.Disposable {
   /** Whether a session is this chat's or one of its subagent sessions, whose permission requests show here too. */
   private family = new Map<string, Promise<boolean>>()
   private includeContext = true
+  /** Permission mode, per tab. Bypass is never restored after a restart: a reopened tab asks again. */
+  private access: AccessMode = "ask"
+  /** Requests this tab already approved on its own, so each gets one reply. */
+  private autoReplied = new Set<string>()
   private state: ViewState = {
     connection: { status: "idle" },
     messages: [],
@@ -90,6 +95,7 @@ export class ChatTab implements vscode.Disposable {
     signin: false,
     agents: [],
     commands: [],
+    access: "ask",
   }
   private flush?: NodeJS.Timeout
   private timers = new Map<string, NodeJS.Timeout>()
@@ -226,6 +232,12 @@ export class ChatTab implements vscode.Disposable {
         return this.actions.newChat()
       case "selectModel":
         return this.selectModel(message.key)
+      case "selectEffort":
+        return this.selectEffort(message.id)
+      case "setAccess":
+        return this.setAccess(message.mode)
+      case "pickFiles":
+        return this.pickFiles(message.folders)
       case "permission":
         return this.replyPermission(message.id, message.reply)
       case "openDiff":
@@ -369,6 +381,7 @@ export class ChatTab implements vscode.Disposable {
     this.permissions.forEach((request) => transcript?.preview(request))
     if (transcript) this.state.messages = transcript.messages
     this.render()
+    this.autoApprove()
   }
 
   private async addPermission(request: PermissionRequest) {
@@ -377,6 +390,68 @@ export class ChatTab implements vscode.Disposable {
     this.permissions = [...this.permissions.filter((item) => item.id !== request.id), request]
     if (transcript.preview(request)) this.state.messages = transcript.messages
     this.render()
+    this.autoApprove()
+  }
+
+  /**
+   * Approves, once, the waiting requests the permission mode covers. Only requests reach here: actions a rule denies
+   * never ask, so they stay denied. "once" never saves an approval for later chats.
+   */
+  private autoApprove() {
+    const client = this.client
+    if (!client || this.access === "ask") return
+    for (const request of this.permissions) {
+      if (!autoApproves(this.access, request.action) || this.autoReplied.has(request.id)) continue
+      this.autoReplied.add(request.id)
+      void client
+        .replyPermission(request.sessionID, request.id, "once")
+        .then(() => {
+          this.permissions = this.permissions.filter((item) => item.id !== request.id)
+          this.render()
+        })
+        .catch((error) => {
+          this.autoReplied.delete(request.id)
+          this.showBanner(error)
+        })
+    }
+  }
+
+  private async setAccess(mode: AccessMode) {
+    if (mode === "bypass" && this.access !== "bypass") {
+      const confirm = "Bypass permissions"
+      const answer = await vscode.window.showWarningMessage(
+        "Bypass permissions in this chat?",
+        {
+          modal: true,
+          detail:
+            "ShobAI Code will edit files and run commands without asking. Rules that block actions, such as Plan mode's no-edits rule, still apply. Use it only in a project you trust and can restore (for example with git).",
+        },
+        confirm,
+      )
+      if (answer !== confirm) return
+    }
+    this.access = mode
+    this.render()
+    this.autoApprove()
+  }
+
+  /** Adds files or folders from VS Code's picker, as @ mentions. */
+  private async pickFiles(folders: boolean) {
+    const picked = await vscode.window.showOpenDialog({
+      canSelectMany: true,
+      canSelectFiles: !folders,
+      canSelectFolders: folders,
+      defaultUri: this.connection.directory ? vscode.Uri.file(this.connection.directory) : undefined,
+      openLabel: folders ? "Add folders" : "Add files",
+    })
+    if (!picked?.length) return
+    const items = picked.map((uri) => {
+      const relative = path.relative(this.connection.directory, uri.fsPath)
+      const inside = relative && !relative.startsWith("..") && !path.isAbsolute(relative)
+      return (inside ? relative : uri.fsPath).replace(/\\/g, "/")
+    })
+    void this.panel.webview.postMessage({ type: "addFiles", items } satisfies HostMessage)
+    this.panel.reveal()
   }
 
   /** Walks a session's parents (subagents can nest) to see whether it belongs to this chat. */
@@ -396,7 +471,27 @@ export class ChatTab implements vscode.Disposable {
   private async selectModel(key: string) {
     const separator = key.indexOf("/")
     if (separator === -1) return
-    const model = { providerID: key.slice(0, separator), id: key.slice(separator + 1) }
+    const model: ModelRef = { providerID: key.slice(0, separator), id: key.slice(separator + 1) }
+    // Keep the effort level when the new model has it too.
+    const variant = (this.transcript?.model ?? this.pickedModel)?.variant
+    if (variant && modelVariants(this.connection.models, model).includes(variant)) model.variant = variant
+    await this.useModel(model)
+  }
+
+  private async selectEffort(id: string | undefined) {
+    const current = this.transcript?.model ?? this.pickedModel ?? this.defaultModel()
+    if (!current) return
+    if (id !== undefined && !modelVariants(this.connection.models, current).includes(id)) return
+    await this.useModel({ providerID: current.providerID, id: current.id, ...(id ? { variant: id } : {}) })
+  }
+
+  /** The model a new chat gets when none was picked: the first in the list, as the server's default is. */
+  private defaultModel(): ModelRef | undefined {
+    const first = this.connection.models[0]
+    return first ? { providerID: first.providerID, id: first.id } : undefined
+  }
+
+  private async useModel(model: ModelRef) {
     this.pickedModel = model
     if (this.transcript) this.transcript.model = model
     this.render()
@@ -502,6 +597,8 @@ export class ChatTab implements vscode.Disposable {
       this.state.agent = agents.some((item) => item.id === agent) ? agent : agents[0]?.id
       this.state.commands = viewCommands(this.connection.commands, this.state.agents)
       this.state.contextPct = contextShare(this.transcript?.contextTokens, this.connection.models, model)
+      this.state.effort = model?.variant
+      this.state.access = this.access
       void this.panel.webview.postMessage({ type: "state", state: this.state } satisfies HostMessage)
     }, 40)
   }
@@ -575,10 +672,19 @@ function modelKey(model: ModelRef) {
 }
 
 function viewModels(models: ModelInfo[], chosen: ModelRef | undefined): ViewModel[] {
-  const list = models.map((model) => ({ key: modelKey(model), name: model.name }))
-  if (!chosen) return [{ key: "", name: "Default model" }, ...list]
+  const list = models.map((model) => ({
+    key: modelKey(model),
+    name: model.name,
+    efforts: (model.variants ?? []).map((variant) => variant.id),
+  }))
+  if (!chosen) return [{ key: "", name: "Default model", efforts: list[0]?.efforts ?? [] }, ...list]
   if (list.some((model) => model.key === modelKey(chosen))) return list
-  return [{ key: modelKey(chosen), name: chosen.id }, ...list]
+  return [{ key: modelKey(chosen), name: chosen.id, efforts: [] }, ...list]
+}
+
+function modelVariants(models: ModelInfo[], model: ModelRef) {
+  const found = models.find((item) => item.providerID === model.providerID && item.id === model.id)
+  return (found?.variants ?? []).map((variant) => variant.id)
 }
 
 /** The extension's own commands first, then the server's. */

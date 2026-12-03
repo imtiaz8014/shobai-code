@@ -31,6 +31,8 @@ const methodID = Integration.MethodID.make("device")
 // (for example "Run `shobai login`") is what the user sees instead of "no model".
 const placeholder = { id: "shobai/auto-code", name: "ShobAI Auto", context_length: 200_000, max_output_tokens: 32_000 }
 
+const efforts = ["low", "medium", "high"] as const
+
 const identity = [
   "# Product",
   "You are running in ShobAI Code, the terminal coding agent from ShobAI (https://shobai.app), built on OpenCode.",
@@ -120,6 +122,11 @@ export const ShobAIPlugin = define({
           }
           if (item.context_length) model.limit.context = item.context_length
           if (item.max_output_tokens) model.limit.output = item.max_output_tokens
+          // Effort levels for models that think. The API turns `reasoning_effort` into the provider's own setting.
+          model.variants =
+            "reasoning" in item && item.reasoning
+              ? efforts.map((effort) => ({ id: Model.VariantID.make(effort), settings: { reasoningEffort: effort } }))
+              : []
         })
     })
 

@@ -56,7 +56,15 @@ export type ViewPermission = {
 
 export type ViewSession = { id: string; title: string; updated: number }
 
-export type ViewModel = { key: string; name: string }
+/** `efforts`: the model's effort levels (its variants, such as low, medium, high); empty when it has none. */
+export type ViewModel = { key: string; name: string; efforts: string[] }
+
+/**
+ * How permission requests are handled. `ask`: every request waits for the user. `edits`: file edits are approved
+ * automatically, everything else asks. `bypass`: every request is approved automatically. Rules that deny an action
+ * (Plan mode's no-edits rule, for example) never ask, so they hold in every mode.
+ */
+export type AccessMode = "ask" | "edits" | "bypass"
 
 /** A mode (the server's primary agents): Build makes changes, Plan only reads and plans. */
 export type ViewAgent = { id: string; name: string; description?: string }
@@ -123,6 +131,9 @@ export type ViewState = {
   commands: ViewCommand[]
   /** How full the model's context is, 0–100. A share, not a token count. */
   contextPct?: number
+  /** The chosen effort level (a variant of the model); unset is the model's default. */
+  effort?: string
+  access: AccessMode
 }
 
 export type HostMessage =
@@ -130,6 +141,8 @@ export type HostMessage =
   | { type: "focus" }
   /** Answer to `findFiles`: workspace-relative paths. */
   | { type: "files"; id: number; items: string[] }
+  /** Files or folders picked with the + menu: paths to add like @ mentions. */
+  | { type: "addFiles"; items: string[] }
 
 export type WebviewMessage =
   | { type: "ready" }
@@ -142,6 +155,11 @@ export type WebviewMessage =
   | { type: "stop" }
   | { type: "newChat" }
   | { type: "selectModel"; key: string }
+  /** An effort level of the current model; unset goes back to the model's default. */
+  | { type: "selectEffort"; id?: string }
+  | { type: "setAccess"; mode: AccessMode }
+  /** Opens VS Code's file picker (`folders`: pick folders instead of files). */
+  | { type: "pickFiles"; folders: boolean }
   | { type: "permission"; id: string; reply: "once" | "always" | "reject" }
   | { type: "openDiff"; messageID: string; diff: ViewFileDiff; pending?: boolean }
   | { type: "openFile"; file: string }

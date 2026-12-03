@@ -21,7 +21,16 @@ export function PromptMetadataRow(props: {
   agentAlpha: number
   modelAlpha: number
   variantAlpha: number
+  /** ShobAI Code: clicking the model, its effort or "auto" opens the picker or switches permissions. */
+  onModelClick?: () => void
+  onVariantClick?: () => void
+  onAutoClick?: () => void
 }) {
+  const click = (run?: () => void) => (event: { button: number; stopPropagation(): void }) => {
+    if (!run || event.button !== 0) return
+    event.stopPropagation()
+    run()
+  }
   const theme = useTheme()
   const dimensions = useTerminalDimensions()
   // The row's own width once laid out: beside the session tabs the prompt is narrower than the terminal.
@@ -60,7 +69,9 @@ export function PromptMetadataRow(props: {
           {(agent) => <text fg={fade(props.highlight, props.agentAlpha)}>{agent()}</text>}
         </Show>
         <Show when={props.mode === "normal" && layout().auto}>
-          <text fg={fade(theme.text.muted, props.agentAlpha)}>auto</text>
+          <text fg={fade(theme.text.muted, props.agentAlpha)} onMouseUp={click(props.onAutoClick)}>
+            auto
+          </text>
         </Show>
         <Show when={props.mode === "normal" && layout().model}>
           <box flexDirection="row" gap={1} flexGrow={1} flexShrink={1} minWidth={0}>
@@ -73,12 +84,13 @@ export function PromptMetadataRow(props: {
               wrapMode="none"
               truncate
               fg={fade(props.muted ? theme.text.muted : theme.text.base, props.modelAlpha)}
+              onMouseUp={click(props.onModelClick)}
             >
               {layout().model}
             </text>
             <Show when={layout().provider}>
               {(provider) => (
-                <text flexShrink={0} fg={fade(theme.text.muted, props.modelAlpha)}>
+                <text flexShrink={0} fg={fade(theme.text.muted, props.modelAlpha)} onMouseUp={click(props.onModelClick)}>
                   {provider()}
                 </text>
               )}
@@ -93,6 +105,7 @@ export function PromptMetadataRow(props: {
                     flexShrink={0}
                     fg={fade(theme.text.feedback.warning.base, props.variantAlpha)}
                     attributes={TextAttributes.BOLD}
+                    onMouseUp={click(props.onVariantClick)}
                   >
                     {variant()}
                   </text>

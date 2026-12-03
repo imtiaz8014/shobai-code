@@ -1,6 +1,7 @@
 import DOMPurify from "dompurify"
 import { marked } from "marked"
 import type {
+  AccessMode,
   HostMessage,
   ViewCommand,
   ViewError,
@@ -46,6 +47,11 @@ const ICONS: Record<string, string> = {
   close: '<path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>',
   file: '<path d="M4 1.8h5l3 3v9.4H4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M9 1.8v3h3" fill="none" stroke="currentColor" stroke-width="1.2"/>',
   folder: '<path d="M1.8 4h4.4l1.4 1.5h6.6v7.7H1.8z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>',
+  plus: '<path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
+  effort: '<path d="M2.5 12.5h2v-3h-2zM7 12.5h2v-6H7zM11.5 12.5h2v-9h-2z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>',
+  shield: '<path d="M8 1.8 13 3.6v4c0 3-2.1 5.3-5 6.6-2.9-1.3-5-3.6-5-6.6v-4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
+  bolt: '<path d="M9 1.5 3.5 9H8l-1 5.5L12.5 7H8z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
+  compact: '<path d="M3 5.5h10M3 10.5h10M8 1.5v3M6.3 3 8 4.6 9.7 3M8 14.5v-3M6.3 13 8 11.4 9.7 13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>',
   chevron: '<path d="M4.5 6.5 8 10l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>',
 }
 function icon(name: string) {
@@ -67,9 +73,11 @@ const chips = h("div", { class: "chips" })
 const input = h("textarea", { rows: "1", "aria-label": "Message ShobAI Code" }) as HTMLTextAreaElement
 const modeButton = h("button", { type: "button", class: "tool-button mode", title: "Mode (Shift+Tab)" })
 const modelButton = h("button", { type: "button", class: "tool-button", title: "Model" })
-const atButton = button(icon("at"), () => insertTrigger("@"), "tool-button icon-only", "Add a file (@)")
+const effortButton = h("button", { type: "button", class: "tool-button", title: "Effort: how hard the model thinks" })
+const accessButton = h("button", { type: "button", class: "tool-button access", title: "Permissions" })
+const addButton = h("button", { type: "button", class: "tool-button icon-only", title: "Add files, folders or context", "aria-label": "Add" }, icon("plus"))
 const slashButton = button(icon("slash"), () => insertTrigger("/"), "tool-button icon-only", "Commands (/)")
-const contextMeter = h("span", { class: "context-meter", hidden: "" })
+const contextMeter = h("button", { type: "button", class: "context-meter", hidden: "" })
 const sendButton = button(icon("send"), () => submit(), "send", "Send (Enter)")
 const stopButton = button(icon("stop"), () => post({ type: "stop" }), "send stop", "Stop")
 const composer = h(
@@ -80,10 +88,12 @@ const composer = h(
   h(
     "div",
     { class: "toolbar" },
+    addButton,
+    slashButton,
     modeButton,
     modelButton,
-    atButton,
-    slashButton,
+    effortButton,
+    accessButton,
     h("span", { class: "grow" }),
     contextMeter,
     stopButton,
@@ -96,6 +106,7 @@ const hint = h(
   h("span", {}, h("kbd", {}, "Shift+Tab"), " mode"),
   h("span", {}, h("kbd", {}, "/"), " commands"),
   h("span", {}, h("kbd", {}, "@"), " files"),
+  h("span", {}, h("kbd", {}, "+"), " add"),
   h("span", {}, h("kbd", {}, "Shift+Enter"), " new line"),
 )
 
@@ -105,6 +116,12 @@ document
 
 modeButton.addEventListener("click", () => (menuKind === "mode" ? closeMenu() : openModeMenu()))
 modelButton.addEventListener("click", () => (menuKind === "model" ? closeMenu() : openModelMenu()))
+effortButton.addEventListener("click", () => (menuKind === "effort" ? closeMenu() : openEffortMenu()))
+accessButton.addEventListener("click", () => (menuKind === "access" ? closeMenu() : openAccessMenu()))
+addButton.addEventListener("click", () => (menuKind === "add" ? closeMenu() : openAddMenu()))
+contextMeter.addEventListener("click", () => {
+  if (ready()) post({ type: "command", name: "compact", text: "", files: [] })
+})
 input.addEventListener("input", () => {
   autosize()
   updateTriggerMenu()
@@ -115,8 +132,7 @@ input.addEventListener("blur", () => setTimeout(() => !menu.contains(document.ac
 // Links in rendered markdown open through the host, which allows http(s) only.
 document.addEventListener("click", (event) => {
   const target = event.target as HTMLElement
-  if (!menu.hidden && !menu.contains(target) && !modeButton.contains(target) && !modelButton.contains(target))
-    closeMenu()
+  if (!menu.hidden && !menu.contains(target) && !target.closest(".toolbar .tool-button")) closeMenu()
   const anchor = target.closest("a")
   if (!anchor) return
   event.preventDefault()
@@ -136,6 +152,7 @@ window.addEventListener("message", (event: MessageEvent<HostMessage>) => {
   const data = event.data
   if (data.type === "focus") return input.focus()
   if (data.type === "files") return showFiles(data.id, data.items)
+  if (data.type === "addFiles") return data.items.forEach((path) => appendMention(path))
   if (data.type === "state") render(data.state)
 })
 post({ type: "ready" })
@@ -197,7 +214,7 @@ function autosize() {
 // ---------- menus (/ commands, @ files, mode, model) ----------
 
 type MenuItem = { label: string; detail?: string; icon?: string; checked?: boolean; pick: () => void }
-type MenuKind = "slash" | "files" | "mode" | "model"
+type MenuKind = "slash" | "files" | "mode" | "model" | "effort" | "access" | "add"
 let menuKind: MenuKind | undefined
 let menuItems: MenuItem[] = []
 let menuIndex = 0
@@ -293,6 +310,112 @@ function openModelMenu() {
     })),
     "No models yet. Sign in, or wait a moment.",
   )
+}
+
+function effortLabel(id: string | undefined) {
+  if (!id) return "Default"
+  return id === "xhigh" ? "Extra high" : id[0].toUpperCase() + id.slice(1)
+}
+
+function effortDetail(id: string | undefined) {
+  if (!id) return "The model's usual effort"
+  if (id === "minimal" || id === "low") return "Faster answers, less thinking"
+  if (id === "medium") return "Balanced"
+  return "Thinks longer on hard problems; uses more credits"
+}
+
+function currentModel() {
+  const state = current
+  if (!state) return undefined
+  return state.models.find((item) => item.key === state.model)
+}
+
+function openEffortMenu() {
+  const state = current
+  const model = currentModel()
+  if (!state || !model || model.efforts.length === 0) return
+  const pick = (id?: string) => () => {
+    post({ type: "selectEffort", id })
+    closeMenu()
+    input.focus()
+  }
+  openMenu("effort", `Effort · ${model.name}`, [
+    { label: "Default", detail: effortDetail(undefined), icon: "effort", checked: !state.effort, pick: pick() },
+    ...model.efforts.map((id) => ({
+      label: effortLabel(id),
+      detail: effortDetail(id),
+      icon: "effort",
+      checked: state.effort === id,
+      pick: pick(id),
+    })),
+  ])
+}
+
+const ACCESS: { mode: AccessMode; label: string; short: string; detail: string; icon: string }[] = [
+  { mode: "ask", label: "Ask before changes", short: "Ask", detail: "Approve each edit and command", icon: "shield" },
+  { mode: "edits", label: "Auto-accept edits", short: "Auto-edit", detail: "Edits run at once; commands still ask", icon: "build" },
+  { mode: "bypass", label: "Bypass permissions", short: "Bypass", detail: "Edits and commands run without asking", icon: "bolt" },
+]
+
+function openAccessMenu() {
+  const state = current
+  if (!state) return
+  openMenu(
+    "access",
+    "Permissions",
+    ACCESS.map((item) => ({
+      label: item.label,
+      detail: item.detail,
+      icon: item.icon,
+      checked: state.access === item.mode,
+      pick: () => {
+        post({ type: "setAccess", mode: item.mode })
+        closeMenu()
+        input.focus()
+      },
+    })),
+  )
+}
+
+function openAddMenu() {
+  const state = current
+  if (!state) return
+  const done = (run: () => void) => () => {
+    closeMenu()
+    run()
+  }
+  const items: MenuItem[] = [
+    { label: "Files…", detail: "Pick files to add", icon: "file", pick: done(() => post({ type: "pickFiles", folders: false })) },
+    { label: "Folder…", detail: "Pick a folder to add", icon: "folder", pick: done(() => post({ type: "pickFiles", folders: true })) },
+    { label: "Search project files", detail: "@", icon: "at", pick: done(() => insertTrigger("@")) },
+  ]
+  if (state.context)
+    {items.push({
+      label: "Current file",
+      detail: state.context.label,
+      icon: "file",
+      checked: state.context.include,
+      pick: done(() => post({ type: "toggleContext" })),
+    })}
+  if (state.sessionID)
+    {items.push({
+      label: "Compact this chat",
+      detail: "Summarise it to free up context",
+      icon: "compact",
+      pick: done(() => post({ type: "command", name: "compact", text: "", files: [] })),
+    })}
+  openMenu("add", "Add to this message", items)
+}
+
+/** Adds a picked file or folder at the end of the message, as an @ mention. */
+function appendMention(path: string) {
+  const pad = input.value && !/\s$/.test(input.value) ? " " : ""
+  input.value = `${input.value}${pad}@${path} `
+  mentions.add(path)
+  renderChips()
+  autosize()
+  input.focus()
+  input.setSelectionRange(input.value.length, input.value.length)
 }
 
 /** Opens the / or @ menu from what's typed before the caret. */
@@ -639,18 +762,31 @@ function renderComposer(state: ViewState) {
   modelButton.replaceChildren(icon("model"), h("span", { class: "model-name" }, model?.name ?? "Default model"), icon("chevron"))
   modelButton.toggleAttribute("disabled", state.models.length === 0)
 
+  const efforts = currentModel()?.efforts ?? []
+  effortButton.hidden = efforts.length === 0
+  effortButton.replaceChildren(icon("effort"), h("span", {}, effortLabel(state.effort)), icon("chevron"))
+
+  const access = ACCESS.find((item) => item.mode === state.access) ?? ACCESS[0]
+  accessButton.replaceChildren(icon(access.icon), h("span", {}, access.short), icon("chevron"))
+  accessButton.classList.toggle("bypass", state.access === "bypass")
+  accessButton.classList.toggle("edits", state.access === "edits")
+  accessButton.title = `Permissions: ${access.label}`
+
   contextMeter.hidden = state.contextPct === undefined
   if (state.contextPct !== undefined) {
     const pct = state.contextPct
     contextMeter.classList.toggle("high", pct >= 80)
     contextMeter.style.setProperty("--pct", String(pct))
-    contextMeter.title = `Context ${pct}% full.${pct >= 60 ? " /compact frees it up." : ""}`
+    contextMeter.title = `Context ${pct}% full. Click to compact the chat and free it up.`
     contextMeter.replaceChildren(h("span", { class: "ring" }), h("span", {}, `${pct}%`))
   }
 
   // Menus show the current choice; refresh one that's open.
   if (menuKind === "mode") openModeMenu()
   if (menuKind === "model") openModelMenu()
+  if (menuKind === "effort") openEffortMenu()
+  if (menuKind === "access") openAccessMenu()
+  if (menuKind === "add") openAddMenu()
   renderChips()
 }
 
