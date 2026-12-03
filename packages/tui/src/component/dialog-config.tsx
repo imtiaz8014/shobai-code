@@ -61,7 +61,7 @@ export const settings: Setting[] = [
     category: "Session",
     path: ["session", "sidebar"],
     description: "Whether the sidebar shows when there is room",
-    default: "auto",
+    default: "hide",
     values: ["hide", "auto"],
     keywords: ["side panel"],
   },

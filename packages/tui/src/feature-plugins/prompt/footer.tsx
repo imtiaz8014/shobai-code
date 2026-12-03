@@ -1,17 +1,13 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { createMemo, createSignal, Match, Show, Switch } from "solid-js"
-import { contextUsage, formatContextUsage } from "../../util/session"
+import { contextUsage } from "../../util/session"
+import { isFallbackTitle } from "@opencode/util/session-title-fallback"
 import { useTerminalDimensions } from "@opentui/solid"
 import { TextAttributes } from "@opentui/core"
 import { useInteractivity } from "../../context/interactivity"
 import { stringWidth } from "../../util/string-width"
 import { createGoal, GoalStatus } from "./goal"
 import { busyCounts, busyTab } from "../../routes/session/composer/tabs"
-
-const money = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-})
 
 export function PromptFooter(props: {
   context: Plugin.Context
@@ -38,11 +34,16 @@ export function PromptFooter(props: {
       props.context.data.location.model.list(session.location),
       session.revert?.messageID,
     )
-    const cost = props.context.data.session.cost(props.sessionID)
-    return [
-      usage ? formatContextUsage(usage.tokens, usage.percent) : undefined,
-      cost > 0 ? money.format(cost) : undefined,
-    ].filter((item): item is string => Boolean(item))
+    // ShobAI Code: the context share only (no token count, no money), so it reads at a glance.
+    if (!usage) return []
+    return [usage.percent === undefined ? `${usage.tokens.toLocaleString()} tokens` : `${usage.percent}% context`]
+  })
+  // The chat's name, shown with the context share now that the side panel is off by default.
+  const title = createMemo(() => {
+    if (!props.sessionID) return undefined
+    const name = props.context.data.session.get(props.sessionID)?.title
+    if (!name || isFallbackTitle(name)) return undefined
+    return name.length > 32 ? name.slice(0, 31) + "…" : name
   })
   const live = createMemo(() => [scripts(), subagents(), shells()].filter((item): item is string => Boolean(item)))
   const goal = createGoal(props.context, () => props.sessionID)
@@ -51,12 +52,13 @@ export function PromptFooter(props: {
   const shortcut = (id: string) => props.context.keymap.shortcuts(id)[0]
   const layout = createMemo(() => {
     const command = shortcut("command.palette.show")
-    if (status().length === 0) return { usage: false, shortcuts: dimensions().width >= 44 }
-    return promptFooterLayout({
-      width: Math.max(0, dimensions().width - 8),
-      usage: status(),
-      shortcuts: command ? [`${command} commands`] : [],
-    })
+    if (status().length === 0) return { usage: false, shortcuts: dimensions().width >= 44, items: [] as string[] }
+    const input = { width: Math.max(0, dimensions().width - 8), shortcuts: command ? [`${command} commands`] : [] }
+    // The name goes first when the line is short of room; the context share stays.
+    const named = title() ? [title()!, ...status()] : status()
+    const full = promptFooterLayout({ ...input, usage: named })
+    if (full.usage || named === status()) return { ...full, items: named }
+    return { ...promptFooterLayout({ ...input, usage: status() }), items: status() }
   })
 
   return (
@@ -94,7 +96,7 @@ export function PromptFooter(props: {
               <Show when={props.showDetails && layout().usage && status().length > 0}>
                 <text fg={props.context.theme.text.muted} wrapMode="none" flexShrink={0}>
                   <Show when={live().length > 0 || goal()}> · </Show>
-                  {status().join(" · ")}
+                  {layout().items.join(" · ")}
                 </text>
               </Show>
             </box>

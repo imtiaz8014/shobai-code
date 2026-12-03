@@ -107,7 +107,8 @@ export function SessionFrame(props: { sessionID: string; verticalTabsWidth: numb
   const sidebarVisible = createMemo(() => {
     if (data.session.get(props.sessionID)?.parentID) return false
     if (sidebarOpen()) return true
-    return (config.data.session?.sidebar ?? "auto") === "auto" && wide()
+    // ShobAI Code: the side panel is off unless turned on (Ctrl+X B); the name and context share sit under the prompt.
+    return (config.data.session?.sidebar ?? "hide") === "auto" && wide()
   })
   const rightPane = createMemo(() => {
     if (activePanel()) return "panel"
