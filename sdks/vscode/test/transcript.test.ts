@@ -220,6 +220,13 @@ describe("classifyError", () => {
       link: undefined,
     })
   })
+
+  test("a missing ShobAI model after a sign-out says how to fix it", () => {
+    const error = classifyError({ type: "x", message: "Model unavailable: shobai/default" })
+    expect(error.kind).toBe("other")
+    expect(error.message).toContain("sign in again")
+    expect(classifyError({ type: "x", message: "Model unavailable: other/x" }).message).toBe("Model unavailable: other/x")
+  })
 })
 
 describe("toolDiffs", () => {

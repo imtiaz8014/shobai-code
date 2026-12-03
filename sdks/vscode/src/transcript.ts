@@ -9,6 +9,7 @@ import type {
   ToolContent,
 } from "./wire"
 import type { ErrorKind, ViewError, ViewFileDiff, ViewMessage, ViewPart, ViewToolStatus } from "./view"
+import { PROVIDER_ID } from "./constants"
 
 /**
  * The open session's transcript as view models. `load` replaces it from the server's message list; `apply` folds a
@@ -296,7 +297,13 @@ export function classifyError(error: StructuredError): ViewError {
   const link = error.message.match(/https?:\/\/[^\s)'"`]+/)?.[0]?.replace(/[.,;:]+$/, "")
   return {
     kind,
-    message: kind === "signin" ? "You're signed out of ShobAI. Sign in to keep using ShobAI Code." : error.message,
+    message:
+      kind === "signin"
+        ? "You're signed out of ShobAI. Sign in to keep using ShobAI Code."
+        : // ShobAI's models come with the sign-in, so after a sign-out the server reports them missing
+          error.message.startsWith(`Model unavailable: ${PROVIDER_ID}/`)
+          ? "ShobAI couldn't use this model. If you signed out, sign in again; otherwise pick another model."
+          : error.message,
     link,
   }
 }

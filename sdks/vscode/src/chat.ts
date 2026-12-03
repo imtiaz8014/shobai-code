@@ -241,7 +241,7 @@ export class ChatTab implements vscode.Disposable {
   private async send(text: string) {
     const client = this.client
     if (!client || !text.trim()) return
-    if (this.connection.signin) return this.actions.signIn()
+    if (this.connection.signin || !(await this.connection.verifySignIn())) return this.actions.signIn()
     const sessionID = this.state.sessionID ?? (await this.createSession(client))
     const files = this.includeContext ? contextFiles(this.editors.editor) : []
     await client.prompt(sessionID, text, files)

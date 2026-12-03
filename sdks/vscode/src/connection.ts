@@ -139,8 +139,11 @@ export class Connection implements vscode.Disposable {
       // A finished turn used credits: refresh the usage share.
       this.debounce("account", () => this.loadAccount(), 2000)
     }
-    if (event.type === "model.updated" || event.type === "provider.updated")
+    if (event.type === "model.updated" || event.type === "provider.updated") {
       this.debounce("models", () => this.loadModels())
+      // `shobai logout` in a terminal removes the sign-in under the panel: lock the chat at once.
+      this.debounce("verify", () => this.verifySignIn().then(() => undefined))
+    }
   }
 
   private trackSignIn(event: ServerEvent) {
@@ -150,7 +153,20 @@ export class Connection implements vscode.Disposable {
     }
     if (!["session.step.failed", "session.execution.failed", "session.retry.scheduled"].includes(event.type)) return
     const error = event.data.error as StructuredError | undefined
-    if (error && classifyError(error).kind === "signin" && !this.signin) this.setSignedOut(false)
+    if (error && classifyError(error).kind === "signin" && !this.signin) return this.setSignedOut(false)
+    // Signed out another way (a terminal, or this device signed out on shobai.app), the turn fails as
+    // "Model unavailable" instead of a 401: see if the sign-in is gone, or its token no longer works.
+    void this.verifySignIn().then((signedIn) => (signedIn ? this.loadAccount() : undefined))
+  }
+
+  /** Rechecks that a sign-in is saved, and locks the chat behind the sign-in banner if not. */
+  async verifySignIn() {
+    const client = this.client
+    if (!client) return false
+    if (this.signin) return false
+    const signedIn = await client.signedIn(PROVIDER_ID).catch(() => true)
+    if (!signedIn && this.client === client && !this.signin) this.setSignedOut(true)
+    return signedIn
   }
 
   /**
