@@ -1,5 +1,6 @@
 import DOMPurify from "dompurify"
 import { marked } from "marked"
+import { nextBusyWord } from "./busy-words"
 import type {
   AccessMode,
   HostMessage,
@@ -636,9 +637,30 @@ function renderMessages(state: ViewState, switched: boolean) {
   const ids = new Set(state.messages.map((message) => message.id))
   rendered.forEach((_, id) => !ids.has(id) && rendered.delete(id))
   if (state.busy && !state.messages.some((message) => message.kind === "assistant" && message.streaming))
-    elements.push(h("div", { class: "thinking" }, h("span", { class: "spinner" }), "Working…"))
+    elements.push(busyLine())
   messages.replaceChildren(...(elements.length > 0 ? elements : [emptyState()]))
   if (nearBottom || switched) messages.scrollTop = messages.scrollHeight
+}
+
+// One busy line reused across renders, so its word keeps changing on its own timer instead of resetting on every update.
+const busyWord = h("span", { class: "busy-word" }, `${nextBusyWord()}…`)
+const busyElement = h("div", { class: "thinking" }, h("span", { class: "spinner" }), busyWord)
+let busyTimer: ReturnType<typeof setInterval> | undefined
+
+function busyLine() {
+  busyTimer ??= setInterval(() => {
+    if (!busyElement.isConnected) {
+      clearInterval(busyTimer)
+      busyTimer = undefined
+      busyWord.textContent = `${nextBusyWord()}…`
+      return
+    }
+    busyWord.textContent = `${nextBusyWord(busyWord.textContent?.slice(0, -1))}…`
+    busyWord.classList.remove("changed")
+    void busyWord.offsetWidth
+    busyWord.classList.add("changed")
+  }, 3500)
+  return busyElement
 }
 
 function copyButton(text: () => string) {

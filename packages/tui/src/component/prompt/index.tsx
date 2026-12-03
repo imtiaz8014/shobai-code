@@ -19,6 +19,7 @@ import { EmptyBorder, SplitBorder } from "../../ui/border"
 import { useTuiPaths, useTuiTerminalEnvironment } from "../../context/runtime"
 import { useClipboard } from "../../context/clipboard"
 import { Spinner } from "../spinner"
+import { nextBusyWord } from "../busy-words"
 import { useClient } from "../../context/client"
 import { useRoute } from "../../context/route"
 import { usePromptRef } from "../../context/prompt"
@@ -105,6 +106,18 @@ const revealedPromptMetadata = new WeakSet<object>()
 function randomIndex(count: number) {
   if (count <= 0) return 0
   return Math.floor(Math.random() * count)
+}
+
+/** A status word that changes every few seconds while the agent works, so the busy line feels alive. */
+function BusyWord(props: { color: RGBA }) {
+  const [word, setWord] = createSignal(nextBusyWord())
+  const timer = setInterval(() => setWord((current) => nextBusyWord(current)), 3500)
+  onCleanup(() => clearInterval(timer))
+  return (
+    <text fg={props.color} wrapMode="none" flexShrink={0}>
+      {word()}…
+    </text>
+  )
 }
 
 export function PromptInterruptStatus(props: {
@@ -1983,6 +1996,7 @@ export function Prompt(props: PromptProps) {
                           <spinner color={spinnerDef().color} frames={spinnerDef().frames} interval={40} />
                         </Show>
                       </box>
+                      <BusyWord color={theme.hue.accent[500]} />
                       <PromptInterruptStatus
                         armed={store.interrupt > 0}
                         animations={animationsEnabled()}
