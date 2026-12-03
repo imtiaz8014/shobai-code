@@ -418,3 +418,167 @@ details summary {
   word-break: break-all;
   color: var(--vscode-descriptionForeground);
 }
+
+/* Chat in an editor tab: the editor's background, and a readable column on wide screens. */
+body.tab {
+  background: var(--vscode-editor-background);
+}
+
+body.tab .messages,
+body.tab footer,
+body.tab .banner-area,
+body.tab .permissions,
+body.tab .notice-area,
+body.tab .overlay {
+  width: 100%;
+  max-width: 860px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+body.tab footer {
+  border-top: none;
+  padding-bottom: 12px;
+}
+
+/* Sidebar: account, usage and chat history. */
+body.sidebar #app {
+  height: auto;
+  min-height: 100vh;
+  padding: var(--gap) 12px;
+  gap: 14px;
+}
+
+.side-status,
+.account {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.account {
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, var(--vscode-panel-border, transparent));
+}
+
+.account-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap);
+}
+
+.account-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 10px;
+  font-size: 0.9em;
+  color: var(--vscode-badge-foreground);
+  background: var(--vscode-badge-background);
+}
+
+.muted {
+  color: var(--vscode-descriptionForeground);
+}
+
+.usage {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.usage-line {
+  display: flex;
+  justify-content: space-between;
+}
+
+.meter {
+  height: 6px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--vscode-progressBar-background, var(--brand));
+  background: color-mix(in srgb, var(--vscode-foreground) 12%, transparent);
+}
+
+.meter-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--brand);
+}
+
+.meter.high .meter-fill {
+  background: var(--vscode-errorForeground);
+}
+
+.links {
+  display: flex;
+  justify-content: space-between;
+}
+
+.side-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.side-actions button {
+  width: 100%;
+}
+
+.history {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.history-title {
+  font-size: 0.85em;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--vscode-descriptionForeground);
+  margin-bottom: 4px;
+}
+
+button.history-item {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+  width: 100%;
+  padding: 5px 6px;
+  text-align: left;
+  color: var(--vscode-foreground);
+  background: transparent;
+  border-radius: 4px;
+}
+
+button.history-item:hover {
+  background: var(--vscode-list-hoverBackground);
+}
+
+button.history-item.active {
+  color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
+  background: var(--vscode-list-activeSelectionBackground, var(--vscode-list-hoverBackground));
+}
+
+.history-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-time {
+  flex: none;
+  font-size: 0.9em;
+  color: var(--vscode-descriptionForeground);
+}

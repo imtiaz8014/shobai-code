@@ -53,6 +53,15 @@ async function main() {
       target: "es2022",
       outfile: "dist/webview.js",
     }),
+    // Sidebar webview (account, usage, chat history)
+    esbuild.context({
+      ...shared,
+      entryPoints: ["src/webview/sidebar.ts"],
+      format: "iife",
+      platform: "browser",
+      target: "es2022",
+      outfile: "dist/sidebar.js",
+    }),
   ])
   if (watch) {
     await Promise.all(contexts.map((ctx) => ctx.watch()))

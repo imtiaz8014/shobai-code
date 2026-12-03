@@ -12,19 +12,26 @@ The `shobai` command then also works in VS Code's terminal. To use it in other t
 
 ## Features
 
-### Chat panel
+### Sidebar
 
 Open the ShobAI Code icon in the activity bar.
 
-- **Chats:** start a new chat or reopen a past one from the list at the top.
-- **Context:** the open file, or the selected lines, goes along with your message. Click the `@ file` chip to leave it out.
+- **Account and usage:** your plan and how much of today's or this month's usage is used, with a link to the full Usage page. Sign in or out here.
+- **New chat:** opens a chat in an editor tab. Open several side by side.
+- **Chat history:** the chats in this folder, newest first. Click one to reopen it in a tab, or to jump to its tab if it's already open.
+
+### Chat tabs
+
+Each chat opens in its own editor tab, and open tabs come back after VS Code restarts.
+
+- **Context:** the file you last worked in, or its selected lines, goes along with your message. Click the `@ file` chip to leave it out.
 - **Live replies:** the reply streams in as markdown. Tool calls show collapsed, with their status.
 - **File changes:** each change lists the file with its added and removed lines. **Open diff** shows it in VS Code's diff view.
 - **Approvals:** when the agent asks to edit a file or run a command, choose **Allow once**, **Always allow** or **Deny**.
 - **Model and stop:** pick a model under the message box, and stop a running reply with **Stop**.
 - **Sign-in and account messages:** if you're signed out, **Sign in to ShobAI** runs `shobai login` in a terminal. Messages about credits, your plan or rate limits show as they come from ShobAI, with a link where one helps.
 
-The panel starts a private local server (`shobai serve`) for the window. It stops when VS Code closes. To share live chats with `shobai` in the terminal, set `shobaiCode.server` to `service`, which uses the CLI's background server.
+The sidebar and chat tabs share one private local server (`shobai serve`) for the window. It stops when VS Code closes. To share live chats with `shobai` in the terminal, set `shobaiCode.server` to `service`, which uses the CLI's background server.
 
 ### Terminal
 

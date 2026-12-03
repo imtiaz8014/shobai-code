@@ -2,7 +2,7 @@
   "name": "shobai-code",
   "displayName": "ShobAI Code",
   "description": "ShobAI's coding agent in VS Code: a chat panel with diffs and approvals, plus the shobai CLI in a terminal.",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "publisher": "shobai",
   "repository": {
     "type": "git",
@@ -30,7 +30,9 @@
     "coding",
     "bangladesh"
   ],
-  "activationEvents": [],
+  "activationEvents": [
+    "onWebviewPanel:shobaiCode.chatTab"
+  ],
   "main": "./dist/extension.js",
   "contributes": {
     "viewsContainers": {
@@ -47,7 +49,7 @@
         {
           "type": "webview",
           "id": "shobaiCode.chat",
-          "name": "Chat"
+          "name": "ShobAI Code"
         }
       ]
     },
@@ -81,6 +83,12 @@
         "category": "ShobAI Code"
       },
       {
+        "command": "shobaiCode.newChat",
+        "title": "New Chat",
+        "category": "ShobAI Code",
+        "icon": "$(add)"
+      },
+      {
         "command": "shobaiCode.restartServer",
         "title": "Restart Chat Server",
         "category": "ShobAI Code"
@@ -89,12 +97,29 @@
         "command": "shobaiCode.login",
         "title": "Sign in to ShobAI",
         "category": "ShobAI Code"
+      },
+      {
+        "command": "shobaiCode.logout",
+        "title": "Sign out of ShobAI",
+        "category": "ShobAI Code"
       }
     ],
     "menus": {
       "editor/title": [
         {
+          "command": "shobaiCode.newChat",
+          "when": "activeWebviewPanelId == shobaiCode.chatTab",
+          "group": "navigation"
+        },
+        {
           "command": "shobaiCode.openNewTerminal",
+          "group": "navigation"
+        }
+      ],
+      "view/title": [
+        {
+          "command": "shobaiCode.newChat",
+          "when": "view == shobaiCode.chat",
           "group": "navigation"
         }
       ]

@@ -25,4 +25,6 @@ export const INSTALL_URL = "https://shobai.app/code"
 export const TERMINAL_NAME = "ShobAI Code"
 export const LOGIN_TERMINAL_NAME = "ShobAI sign-in"
 export const VIEW_ID = "shobaiCode.chat"
+/** Chat tabs in the editor area (restored after a window reload). */
+export const CHAT_VIEW_TYPE = "shobaiCode.chatTab"
 export const DIFF_SCHEME = "shobai-code-diff"

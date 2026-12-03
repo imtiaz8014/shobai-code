@@ -1,9 +1,12 @@
 import * as vscode from "vscode"
 import path from "node:path"
-import { ChatPanel } from "./chat"
+import { ChatTab, DiffStore, EditorTracker, createChatPanel, type ChatActions } from "./chat"
+import { Connection } from "./connection"
+import { Sidebar } from "./sidebar"
 import { resolveCli, terminalCommand } from "./cli"
 import {
   CALLER_ENV,
+  CHAT_VIEW_TYPE,
   CLI_COMMAND,
   CLI_VERSION,
   INSTALL_URL,
@@ -81,20 +84,100 @@ export function activate(context: vscode.ExtensionContext) {
     void vscode.window
       .showErrorMessage(`Couldn't set up ShobAI Code: ${reason}`, "Retry", "Install steps")
       .then((choice) => {
-        if (choice === "Retry") void panel.restart()
+        if (choice === "Retry") void connection.restart()
         if (choice === "Install steps") void vscode.env.openExternal(vscode.Uri.parse(INSTALL_URL))
       })
   }
 
-  const panel = new ChatPanel(context, {
-    signIn: () => runInTerminal(LOGIN_TERMINAL_NAME, ["login"]),
+  const connection = new Connection(findCli, String(context.extension.packageJSON.version ?? "0"))
+  const editors = new EditorTracker()
+  const diffs = new DiffStore()
+  const tabs = new Set<ChatTab>()
+  let activeTab: ChatTab | undefined
+
+  /** Runs `shobai login`; the connection notices the new sign-in, or rechecks when the terminal closes. */
+  async function signIn() {
+    const terminal = await runInTerminal(LOGIN_TERMINAL_NAME, ["login"])
+    if (!terminal) return
+    const watcher = vscode.window.onDidCloseTerminal((closed) => {
+      if (closed !== terminal) return
+      watcher.dispose()
+      void connection.checkSignIn()
+    })
+    context.subscriptions.push(watcher)
+  }
+
+  async function signOut() {
+    const choice = await vscode.window.showWarningMessage(
+      "Sign out of ShobAI on this computer?",
+      { modal: true },
+      "Sign out",
+    )
+    if (choice !== "Sign out") return
+    await connection.signOut().catch((error) => vscode.window.showErrorMessage(`Couldn't sign out: ${error}`))
+  }
+
+  function addTab(panel: vscode.WebviewPanel, sessionID?: string) {
+    const tab = new ChatTab(panel, connection, editors, diffs, context.extensionUri, chatActions, sessionID)
+    tabs.add(tab)
+    activeTab = tab
+    panel.onDidChangeViewState(() => {
+      if (panel.active) activeTab = tab
+      else if (activeTab === tab) activeTab = undefined
+      sidebar.render()
+    })
+    tab.onDidClose(() => {
+      tabs.delete(tab)
+      if (activeTab === tab) activeTab = undefined
+      sidebar.render()
+    })
+    sidebar.render()
+    return tab
+  }
+
+  /** Opens a chat in an editor tab, or focuses the tab it is already open in. */
+  function openChat(sessionID?: string) {
+    const existing = sessionID
+      ? [...tabs].find((tab) => tab.sessionID === sessionID)
+      : [...tabs].find((tab) => !tab.sessionID)
+    if (existing) return existing.focus()
+    addTab(createChatPanel(), sessionID).focus()
+  }
+
+  const chatActions: ChatActions = {
+    signIn: () => void signIn(),
     install: showInstall,
-    cli: findCli,
+    newChat: () => openChat(),
+    changed: () => sidebar.render(),
+  }
+
+  const sidebar = new Sidebar(connection, context.extensionUri, {
+    newChat: () => openChat(),
+    openChat: (sessionID) => openChat(sessionID),
+    signIn: () => void signIn(),
+    signOut: () => void signOut(),
+    install: showInstall,
+    openTerminal: () => void vscode.commands.executeCommand("shobaiCode.openTerminal"),
+    openChats: () => ({
+      open: [...tabs].flatMap((tab) => (tab.sessionID ? [tab.sessionID] : [])),
+      active: activeTab?.sessionID,
+    }),
   })
 
   context.subscriptions.push(
-    panel,
-    vscode.window.registerWebviewViewProvider(VIEW_ID, panel, { webviewOptions: { retainContextWhenHidden: true } }),
+    connection,
+    editors,
+    diffs,
+    sidebar,
+    { dispose: () => tabs.forEach((tab) => tab.dispose()) },
+    vscode.window.registerWebviewViewProvider(VIEW_ID, sidebar, { webviewOptions: { retainContextWhenHidden: true } }),
+    // Chat tabs come back after a window reload.
+    vscode.window.registerWebviewPanelSerializer(CHAT_VIEW_TYPE, {
+      deserializeWebviewPanel: async (panel, state: { sessionID?: string } | undefined) => {
+        addTab(panel, typeof state?.sessionID === "string" ? state.sessionID : undefined)
+      },
+    }),
+    vscode.commands.registerCommand("shobaiCode.newChat", () => openChat()),
     vscode.commands.registerCommand("shobaiCode.openTerminal", async () => {
       // A ShobAI Code terminal already exists => focus it
       const existing = vscode.window.terminals.find((terminal) => terminal.name === TERMINAL_NAME)
@@ -109,12 +192,14 @@ export function activate(context: vscode.ExtensionContext) {
       terminal.sendText(fileRef, false)
       terminal.show()
     }),
-    vscode.commands.registerCommand("shobaiCode.openChat", async () => {
-      await vscode.commands.executeCommand(`${VIEW_ID}.focus`)
-      panel.focus()
+    vscode.commands.registerCommand("shobaiCode.openChat", () => {
+      const last = activeTab ?? [...tabs].at(-1)
+      if (last) return last.focus()
+      openChat()
     }),
-    vscode.commands.registerCommand("shobaiCode.restartServer", () => panel.restart()),
-    vscode.commands.registerCommand("shobaiCode.login", () => runInTerminal(LOGIN_TERMINAL_NAME, ["login"])),
+    vscode.commands.registerCommand("shobaiCode.restartServer", () => connection.restart()),
+    vscode.commands.registerCommand("shobaiCode.login", () => signIn()),
+    vscode.commands.registerCommand("shobaiCode.logout", () => signOut()),
   )
 
   async function openTerminal() {

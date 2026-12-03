@@ -10,6 +10,14 @@ import type {
   SessionInfo,
 } from "./wire"
 
+/** A saved sign-in as the server lists it (only the fields the extension reads). */
+export type Credential = {
+  id: string
+  integrationID: string
+  active?: boolean
+  value: { type: "oauth"; access: string; metadata?: Record<string, unknown> } | { type: "key" | "external" }
+}
+
 /** An HTTP error from the local server. `tag` is the server's `_tag`, such as `UnauthorizedError`. */
 export class ApiError extends Error {
   constructor(
@@ -33,11 +41,29 @@ export class ApiClient {
     return this.request<{ version: string }>("GET", "/api/info")
   }
 
+  /**
+   * The active saved sign-in for an integration, or undefined. It holds tokens: keep it in the extension host, never
+   * in a webview, log or state.
+   */
+  async credential(integrationID: string) {
+    const list = (await this.request<{ data: Credential[] }>("GET", "/api/credential")).data
+    return list.find((credential) => credential.integrationID === integrationID && credential.active !== false)
+  }
+
+  /** Every saved sign-in for an integration (the same tokens caveat applies). */
+  async credentials(integrationID: string) {
+    const list = (await this.request<{ data: Credential[] }>("GET", "/api/credential")).data
+    return list.filter((credential) => credential.integrationID === integrationID)
+  }
+
+  /** Deletes a saved sign-in. For ShobAI the server first signs this device out remotely. */
+  removeCredential(credentialID: string) {
+    return this.request("DELETE", `/api/credential/${encodeURIComponent(credentialID)}`)
+  }
+
   /** Whether a ShobAI sign-in is saved. It doesn't check that the sign-in is still valid; a failed turn shows that. */
   async signedIn(integrationID: string) {
-    const list = (await this.request<{ data: { integrationID?: string; active?: boolean }[] }>("GET", "/api/credential"))
-      .data
-    return list.some((credential) => credential.integrationID === integrationID && credential.active !== false)
+    return (await this.credential(integrationID)) !== undefined
   }
 
   async listSessions(directory: string) {

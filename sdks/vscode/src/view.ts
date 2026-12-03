@@ -66,9 +66,41 @@ export type ConnectionState =
   | { status: "missing-cli"; command: string }
   | { status: "error"; message: string }
 
+/** Usage as shares of the plan's allowance, never credit numbers (same as the web Usage page). */
+export type ViewUsage = { usedPct: number; period: "day" | "month"; endsAt?: string; renews?: boolean }
+
+export type ViewAccount = { name?: string; plan: string; allowed: boolean; usage?: ViewUsage }
+
+/** The sidebar: account, usage and chat history. Chats themselves open in editor tabs. */
+export type SidebarState = {
+  connection: ConnectionState
+  signin: boolean
+  account?: ViewAccount
+  /** Set when the account couldn't be loaded (offline, ShobAI unreachable). */
+  accountError?: string
+  sessions: ViewSession[]
+  /** Chats open in a tab, and the one in the active tab. */
+  open: string[]
+  active?: string
+}
+
+export type SidebarHostMessage = { type: "state"; state: SidebarState }
+
+export type SidebarMessage =
+  | { type: "ready" }
+  | { type: "newChat" }
+  | { type: "openSession"; sessionID: string }
+  | { type: "signin" }
+  | { type: "signout" }
+  | { type: "refreshAccount" }
+  | { type: "openLink"; url: string }
+  | { type: "openTerminal" }
+  | { type: "install" }
+  | { type: "restart" }
+
+/** One chat, shown in an editor tab. */
 export type ViewState = {
   connection: ConnectionState
-  sessions: ViewSession[]
   sessionID?: string
   messages: ViewMessage[]
   busy: boolean
@@ -88,8 +120,7 @@ export type WebviewMessage =
   | { type: "ready" }
   | { type: "send"; text: string }
   | { type: "stop" }
-  | { type: "newSession" }
-  | { type: "openSession"; sessionID: string }
+  | { type: "newChat" }
   | { type: "selectModel"; key: string }
   | { type: "permission"; id: string; reply: "once" | "always" | "reject" }
   | { type: "openDiff"; messageID: string; diff: ViewFileDiff; pending?: boolean }

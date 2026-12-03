@@ -2,7 +2,10 @@ import DOMPurify from "dompurify"
 import { marked } from "marked"
 import type { HostMessage, ViewError, ViewFileDiff, ViewMessage, ViewPart, ViewState, WebviewMessage } from "../view"
 
-declare function acquireVsCodeApi(): { postMessage(message: WebviewMessage): void }
+declare function acquireVsCodeApi(): {
+  postMessage(message: WebviewMessage): void
+  setState(state: { sessionID?: string }): void
+}
 
 const vscode = acquireVsCodeApi()
 const post = (message: WebviewMessage) => vscode.postMessage(message)
@@ -20,9 +23,6 @@ function button(label: string, onClick: () => void, className = "") {
   return element
 }
 
-const sessions = h("select", { "aria-label": "Chats", class: "sessions" }) as HTMLSelectElement
-const newChat = button("+ New", () => post({ type: "newSession" }), "secondary")
-newChat.title = "New chat"
 const overlay = h("div", { class: "overlay", hidden: "" })
 const banner = h("div", { class: "banner-area" })
 const messages = h("main", { class: "messages", "aria-live": "polite" })
@@ -46,7 +46,6 @@ const stop = button("Stop", () => post({ type: "stop" }), "danger")
 document
   .getElementById("app")!
   .append(
-    h("header", {}, sessions, newChat),
     banner,
     overlay,
     messages,
@@ -55,10 +54,6 @@ document
     h("footer", {}, contextChip, input, h("div", { class: "row" }, models, h("span", { class: "grow" }), stop, send)),
   )
 
-sessions.addEventListener("change", () => {
-  if (sessions.value) return post({ type: "openSession", sessionID: sessions.value })
-  post({ type: "newSession" })
-})
 models.addEventListener("change", () => post({ type: "selectModel", key: models.value }))
 contextChip.addEventListener("click", () => post({ type: "toggleContext" }))
 input.addEventListener("keydown", (event) => {
@@ -95,22 +90,14 @@ post({ type: "ready" })
 function render(state: ViewState) {
   const switched = current?.sessionID !== state.sessionID
   current = state
-  renderSessions(state)
+  // VS Code keeps this across a window reload, so the tab reopens the same chat.
+  vscode.setState({ sessionID: state.sessionID })
   renderOverlay(state)
   renderBanner(state)
   renderMessages(state, switched)
   renderPermissions(state)
   notice.replaceChildren(...(state.notice ? [h("div", { class: "notice" }, state.notice)] : []))
   renderComposer(state)
-}
-
-function renderSessions(state: ViewState) {
-  const options = [
-    h("option", { value: "" }, "New chat"),
-    ...state.sessions.map((session) => h("option", { value: session.id }, session.title)),
-  ]
-  sessions.replaceChildren(...options)
-  sessions.value = state.sessionID ?? ""
 }
 
 function renderOverlay(state: ViewState) {
