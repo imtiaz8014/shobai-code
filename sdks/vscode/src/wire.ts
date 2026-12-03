@@ -8,6 +8,7 @@ export type SessionInfo = {
   parentID?: string
   title?: string
   model?: ModelRef
+  agent?: string
   location: { directory: string }
   time: { created: number; updated: number; busy?: number; idle?: number; archived?: number }
 }
@@ -19,7 +20,19 @@ export type ModelInfo = {
   name: string
   enabled: boolean
   status?: string
+  limit?: { context?: number }
 }
+
+export type TokenUsage = { input: number; output: number; reasoning: number; cache: { read: number; write: number } }
+
+/** GET /api/agent: primary agents are the chat's modes (Build, Plan); subagents and hidden ones aren't. */
+export type AgentInfo = { id: string; name: string; description?: string; mode: string; hidden: boolean }
+
+/** GET /api/command: slash commands such as /init and /review. */
+export type CommandInfo = { name: string; description?: string }
+
+/** GET /api/fs/find */
+export type FileMatch = { path: string; type: "file" | "directory" }
 
 export type StructuredError = {
   type: string
@@ -65,6 +78,8 @@ export type MessageInfo =
       type: "assistant"
       id: string
       model?: ModelRef
+      agent?: string
+      tokens?: TokenUsage
       content: AssistantContent[]
       error?: StructuredError
       retry?: { attempt: number; at: number; error: StructuredError }

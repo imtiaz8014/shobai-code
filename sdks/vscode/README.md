@@ -28,13 +28,20 @@ Each chat opens in its own editor tab, and open tabs come back after VS Code res
 - **Live replies:** the reply streams in as markdown. Tool calls show collapsed, with their status.
 - **File changes:** each change lists the file with its added and removed lines. **Open diff** shows it in VS Code's diff view.
 - **Approvals:** when the agent asks to edit a file or run a command, choose **Allow once**, **Always allow** or **Deny**.
-- **Model and stop:** pick a model under the message box, and stop a running reply with **Stop**.
+- **Modes:** **Build** reads, edits files and runs commands; **Plan** only reads and plans. Switch with the mode button under the message box, or `Shift+Tab`.
+- **Model:** pick any model your plan includes from the model button under the message box.
+- **Slash commands:** type `/` for `/new`, `/model`, `/compact` (summarise the chat to free up context), `/build`, `/plan`, `/init` (write AGENTS.md notes about the project) and `/review` (review your changes).
+- **Files:** type `@` to search the project and add files to your message.
+- **Context:** a small ring shows how full the model's context is. `/compact` frees it up.
+- **Copy:** copy a whole reply, or one code block.
+- **Stop:** stop a running reply with the stop button.
 - **Sign-in and account messages:** if you're signed out, **Sign in to ShobAI** runs `shobai login` in a terminal. Messages about credits, your plan or rate limits show as they come from ShobAI, with a link where one helps.
 
 The sidebar and chat tabs share one private local server (`shobai serve`) for the window. It stops when VS Code closes. To share live chats with `shobai` in the terminal, set `shobaiCode.server` to `service`, which uses the CLI's background server.
 
 ### Terminal
 
+- **Switch model:** in the `shobai` terminal, type `/models` (or press `Ctrl+X` then `M`).
 - **Quick launch:** `Ctrl+Esc` (`Cmd+Esc` on Mac) opens `shobai` in a split terminal, or focuses the one already open.
 - **New tab:** `Ctrl+Shift+Esc` (`Cmd+Shift+Esc` on Mac), or the ShobAI Code button in the editor title bar, opens another `shobai` terminal.
 - **File references:** `Ctrl+Alt+K` (`Cmd+Alt+K` on Mac) inserts a reference to the current file or selection into the `shobai` terminal, for example `@src/app.ts#37-42`.

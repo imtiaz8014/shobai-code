@@ -58,6 +58,12 @@ export type ViewSession = { id: string; title: string; updated: number }
 
 export type ViewModel = { key: string; name: string }
 
+/** A mode (the server's primary agents): Build makes changes, Plan only reads and plans. */
+export type ViewAgent = { id: string; name: string; description?: string }
+
+/** A slash command. `builtin` ones (/new, /compact, /model, …) are handled by the extension itself. */
+export type ViewCommand = { name: string; description: string; builtin?: boolean }
+
 export type ConnectionState =
   | { status: "idle" }
   | { status: "starting" }
@@ -112,13 +118,27 @@ export type ViewState = {
   banner?: ViewError
   notice?: string
   context?: { label: string; include: boolean }
+  agents: ViewAgent[]
+  agent?: string
+  commands: ViewCommand[]
+  /** How full the model's context is, 0–100. A share, not a token count. */
+  contextPct?: number
 }
 
-export type HostMessage = { type: "state"; state: ViewState } | { type: "focus" }
+export type HostMessage =
+  | { type: "state"; state: ViewState }
+  | { type: "focus" }
+  /** Answer to `findFiles`: workspace-relative paths. */
+  | { type: "files"; id: number; items: string[] }
 
 export type WebviewMessage =
   | { type: "ready" }
-  | { type: "send"; text: string }
+  /** `files`: workspace-relative paths the user added with @. */
+  | { type: "send"; text: string; files?: string[] }
+  | { type: "command"; name: string; text: string; files?: string[] }
+  | { type: "selectAgent"; id: string }
+  | { type: "findFiles"; id: number; query: string }
+  | { type: "copy"; text: string }
   | { type: "stop" }
   | { type: "newChat" }
   | { type: "selectModel"; key: string }

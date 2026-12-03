@@ -1,6 +1,15 @@
 import DOMPurify from "dompurify"
 import { marked } from "marked"
-import type { HostMessage, ViewError, ViewFileDiff, ViewMessage, ViewPart, ViewState, WebviewMessage } from "../view"
+import type {
+  HostMessage,
+  ViewCommand,
+  ViewError,
+  ViewFileDiff,
+  ViewMessage,
+  ViewPart,
+  ViewState,
+  WebviewMessage,
+} from "../view"
 
 declare function acquireVsCodeApi(): {
   postMessage(message: WebviewMessage): void
@@ -10,80 +19,124 @@ declare function acquireVsCodeApi(): {
 const vscode = acquireVsCodeApi()
 const post = (message: WebviewMessage) => vscode.postMessage(message)
 
-type Child = Node | string | undefined | false
+type Child = Node | string | undefined | false | null
 function h(tag: string, attrs: Record<string, string> = {}, ...children: Child[]) {
   const element = document.createElement(tag)
   Object.entries(attrs).forEach(([key, value]) => element.setAttribute(key, value))
   children.forEach((child) => child && element.append(child))
   return element
 }
-function button(label: string, onClick: () => void, className = "") {
-  const element = h("button", { type: "button", class: className }, label)
+function button(label: Child, onClick: () => void, className = "", title = "") {
+  const element = h("button", { type: "button", class: className, ...(title ? { title, "aria-label": title } : {}) }, label)
   element.addEventListener("click", onClick)
   return element
 }
 
+// Small inline icons (no icon font in the webview).
+const ICONS: Record<string, string> = {
+  send: '<path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+  stop: '<rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor"/>',
+  build: '<path d="M10.5 2.5 13.5 5.5 6 13H3v-3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>',
+  plan: '<path d="M3 4h10M3 8h10M3 12h6" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>',
+  model: '<path d="M8 1.8 9.4 6.6 14.2 8 9.4 9.4 8 14.2 6.6 9.4 1.8 8 6.6 6.6z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
+  at: '<circle cx="8" cy="8" r="2.4" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M10.4 8v1a1.8 1.8 0 0 0 3.6 0V8A6 6 0 1 0 11 13.2" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>',
+  slash: '<path d="M10.5 2.5 5.5 13.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
+  copy: '<rect x="5" y="5" width="8.5" height="8.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3 10.5V3.8C3 3.3 3.3 3 3.8 3h6.7" fill="none" stroke="currentColor" stroke-width="1.3"/>',
+  check: '<path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>',
+  close: '<path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>',
+  file: '<path d="M4 1.8h5l3 3v9.4H4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M9 1.8v3h3" fill="none" stroke="currentColor" stroke-width="1.2"/>',
+  folder: '<path d="M1.8 4h4.4l1.4 1.5h6.6v7.7H1.8z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>',
+  chevron: '<path d="M4.5 6.5 8 10l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>',
+}
+function icon(name: string) {
+  const span = h("span", { class: "icon", "aria-hidden": "true" })
+  span.innerHTML = `<svg viewBox="0 0 16 16" width="14" height="14">${ICONS[name] ?? ""}</svg>`
+  return span
+}
+
+// ---------- layout ----------
+
 const overlay = h("div", { class: "overlay", hidden: "" })
 const banner = h("div", { class: "banner-area" })
 const messages = h("main", { class: "messages", "aria-live": "polite" })
-const empty = h(
-  "div",
-  { class: "empty" },
-  h("div", { class: "empty-title" }, "ShobAI Code"),
-  h("div", {}, "Ask for a change, a fix or an explanation. The open file and selection go along as context."),
-)
 const permissions = h("div", { class: "permissions" })
 const notice = h("div", { class: "notice-area" })
-const contextChip = h("button", { type: "button", class: "context", hidden: "" })
-const input = h("textarea", {
-  rows: "3",
-  placeholder: "Ask ShobAI Code…  (Enter to send, Shift+Enter for a new line)",
-}) as HTMLTextAreaElement
-const models = h("select", { "aria-label": "Model", class: "models" }) as HTMLSelectElement
-const send = button("Send", () => submit(), "primary")
-const stop = button("Stop", () => post({ type: "stop" }), "danger")
+
+const menu = h("div", { class: "menu", role: "listbox", hidden: "" })
+const chips = h("div", { class: "chips" })
+const input = h("textarea", { rows: "1", "aria-label": "Message ShobAI Code" }) as HTMLTextAreaElement
+const modeButton = h("button", { type: "button", class: "tool-button mode", title: "Mode (Shift+Tab)" })
+const modelButton = h("button", { type: "button", class: "tool-button", title: "Model" })
+const atButton = button(icon("at"), () => insertTrigger("@"), "tool-button icon-only", "Add a file (@)")
+const slashButton = button(icon("slash"), () => insertTrigger("/"), "tool-button icon-only", "Commands (/)")
+const contextMeter = h("span", { class: "context-meter", hidden: "" })
+const sendButton = button(icon("send"), () => submit(), "send", "Send (Enter)")
+const stopButton = button(icon("stop"), () => post({ type: "stop" }), "send stop", "Stop")
+const composer = h(
+  "div",
+  { class: "composer" },
+  chips,
+  input,
+  h(
+    "div",
+    { class: "toolbar" },
+    modeButton,
+    modelButton,
+    atButton,
+    slashButton,
+    h("span", { class: "grow" }),
+    contextMeter,
+    stopButton,
+    sendButton,
+  ),
+)
+const hint = h(
+  "div",
+  { class: "hint" },
+  h("span", {}, h("kbd", {}, "Shift+Tab"), " mode"),
+  h("span", {}, h("kbd", {}, "/"), " commands"),
+  h("span", {}, h("kbd", {}, "@"), " files"),
+  h("span", {}, h("kbd", {}, "Shift+Enter"), " new line"),
+)
 
 document
   .getElementById("app")!
-  .append(
-    banner,
-    overlay,
-    messages,
-    permissions,
-    notice,
-    h("footer", {}, contextChip, input, h("div", { class: "row" }, models, h("span", { class: "grow" }), stop, send)),
-  )
+  .append(banner, overlay, messages, permissions, notice, h("footer", {}, menu, composer, hint))
 
-models.addEventListener("change", () => post({ type: "selectModel", key: models.value }))
-contextChip.addEventListener("click", () => post({ type: "toggleContext" }))
-input.addEventListener("keydown", (event) => {
-  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return
-  event.preventDefault()
-  submit()
+modeButton.addEventListener("click", () => (menuKind === "mode" ? closeMenu() : openModeMenu()))
+modelButton.addEventListener("click", () => (menuKind === "model" ? closeMenu() : openModelMenu()))
+input.addEventListener("input", () => {
+  autosize()
+  updateTriggerMenu()
 })
+input.addEventListener("click", () => updateTriggerMenu())
+input.addEventListener("keydown", onKeyDown)
+input.addEventListener("blur", () => setTimeout(() => !menu.contains(document.activeElement) && closeMenu(), 150))
 // Links in rendered markdown open through the host, which allows http(s) only.
 document.addEventListener("click", (event) => {
-  const anchor = (event.target as HTMLElement).closest("a")
+  const target = event.target as HTMLElement
+  if (!menu.hidden && !menu.contains(target) && !modeButton.contains(target) && !modelButton.contains(target))
+    closeMenu()
+  const anchor = target.closest("a")
   if (!anchor) return
   event.preventDefault()
   const href = anchor.getAttribute("href")
   if (href) post({ type: "openLink", url: href })
 })
 
-function submit() {
-  const text = input.value.trim()
-  if (!text || current?.connection.status !== "ready" || current.signin) return
-  post({ type: "send", text })
-  input.value = ""
-}
+// ---------- state ----------
 
 let current: ViewState | undefined
 const rendered = new Map<string, { rev: number; element: HTMLElement }>()
 const openTools = new Set<string>()
+/** Files added with @ (workspace-relative); sent while their `@path` is still in the text. */
+const mentions = new Set<string>()
 
 window.addEventListener("message", (event: MessageEvent<HostMessage>) => {
-  if (event.data.type === "focus") return input.focus()
-  if (event.data.type === "state") render(event.data.state)
+  const data = event.data
+  if (data.type === "focus") return input.focus()
+  if (data.type === "files") return showFiles(data.id, data.items)
+  if (data.type === "state") render(data.state)
 })
 post({ type: "ready" })
 
@@ -100,12 +153,272 @@ function render(state: ViewState) {
   renderComposer(state)
 }
 
+// ---------- sending ----------
+
+function ready() {
+  return current?.connection.status === "ready" && !current.signin
+}
+
+function submit() {
+  const text = input.value.trim()
+  if (!text || !ready()) return
+  const files = [...mentions].filter((file) => text.includes("@" + file))
+  const slash = /^\/([\w.-]+)(?:\s+([\s\S]*))?$/.exec(text)
+  const command = slash && current?.commands.find((item) => item.name === slash[1])
+  if (command) {
+    clearInput()
+    return runCommand(command, slash?.[2] ?? "", files)
+  }
+  post({ type: "send", text, files })
+  clearInput()
+}
+
+function runCommand(command: ViewCommand, args: string, files: string[]) {
+  if (!command.builtin) return post({ type: "command", name: command.name, text: args, files })
+  if (command.name === "new") return post({ type: "newChat" })
+  if (command.name === "model") return openModelMenu()
+  if (command.name === "compact") return post({ type: "command", name: "compact", text: "", files: [] })
+  if (current?.agents.some((agent) => agent.id === command.name)) return post({ type: "selectAgent", id: command.name })
+}
+
+function clearInput() {
+  input.value = ""
+  mentions.clear()
+  closeMenu()
+  autosize()
+  renderChips()
+}
+
+function autosize() {
+  input.style.height = "auto"
+  input.style.height = Math.min(input.scrollHeight, 260) + "px"
+}
+
+// ---------- menus (/ commands, @ files, mode, model) ----------
+
+type MenuItem = { label: string; detail?: string; icon?: string; checked?: boolean; pick: () => void }
+type MenuKind = "slash" | "files" | "mode" | "model"
+let menuKind: MenuKind | undefined
+let menuItems: MenuItem[] = []
+let menuIndex = 0
+let fileRequest = 0
+let fileTimer: ReturnType<typeof setTimeout> | undefined
+
+function openMenu(kind: MenuKind, title: string, items: MenuItem[], empty = "Nothing found") {
+  menuKind = kind
+  menuItems = items
+  menuIndex = Math.max(
+    0,
+    items.findIndex((item) => item.checked),
+  )
+  menu.hidden = false
+  const rows = items.map((item, index) => {
+    const row = h(
+      "div",
+      { class: "menu-item", role: "option", "data-index": String(index) },
+      item.icon ? icon(item.icon) : h("span", { class: "icon" }),
+      h("span", { class: "menu-label" }, item.label),
+      item.detail ? h("span", { class: "menu-detail" }, item.detail) : null,
+      item.checked ? icon("check") : null,
+    )
+    row.addEventListener("mousedown", (event) => {
+      event.preventDefault()
+      item.pick()
+    })
+    row.addEventListener("mousemove", () => highlight(index))
+    return row
+  })
+  menu.replaceChildren(
+    h("div", { class: "menu-title" }, title),
+    ...(rows.length > 0 ? rows : [h("div", { class: "menu-empty" }, empty)]),
+  )
+  highlight(menuIndex)
+}
+
+function highlight(index: number) {
+  menuIndex = index
+  menu.querySelectorAll(".menu-item").forEach((row, i) => {
+    row.classList.toggle("active", i === index)
+    if (i === index) (row as HTMLElement).scrollIntoView({ block: "nearest" })
+  })
+}
+
+function closeMenu() {
+  menuKind = undefined
+  menuItems = []
+  menu.hidden = true
+}
+
+function openModeMenu() {
+  const state = current
+  if (!state || state.agents.length === 0) return
+  openMenu(
+    "mode",
+    "Mode",
+    state.agents.map((agent) => ({
+      label: agent.name,
+      detail: modeDetail(agent.id, agent.description),
+      icon: agent.id === "plan" ? "plan" : "build",
+      checked: agent.id === state.agent,
+      pick: () => {
+        post({ type: "selectAgent", id: agent.id })
+        closeMenu()
+        input.focus()
+      },
+    })),
+  )
+}
+
+function modeDetail(id: string, description?: string) {
+  if (id === "build") return "Reads, edits files and runs commands"
+  if (id === "plan") return "Reads and plans, makes no changes"
+  return description
+}
+
+function openModelMenu() {
+  const state = current
+  if (!state) return
+  openMenu(
+    "model",
+    "Model",
+    state.models.map((model) => ({
+      label: model.name,
+      icon: "model",
+      checked: model.key === state.model,
+      pick: () => {
+        post({ type: "selectModel", key: model.key })
+        closeMenu()
+        input.focus()
+      },
+    })),
+    "No models yet. Sign in, or wait a moment.",
+  )
+}
+
+/** Opens the / or @ menu from what's typed before the caret. */
+function updateTriggerMenu() {
+  const before = input.value.slice(0, input.selectionStart ?? input.value.length)
+  const slash = /^\/([\w.-]*)$/.exec(before)
+  if (slash) return openSlashMenu(slash[1])
+  const at = /(?:^|\s)@([^\s@]*)$/.exec(before)
+  if (at) return requestFiles(at[1])
+  if (menuKind === "slash" || menuKind === "files") closeMenu()
+}
+
+function openSlashMenu(query: string) {
+  const list = (current?.commands ?? []).filter((command) => command.name.startsWith(query.toLowerCase()))
+  openMenu(
+    "slash",
+    "Commands",
+    list.map((command) => ({
+      label: "/" + command.name,
+      detail: command.description,
+      pick: () => {
+        // Commands that take arguments stay in the box; the rest run at once.
+        if (!command.builtin) {
+          input.value = `/${command.name} `
+          closeMenu()
+          input.focus()
+          return
+        }
+        clearInput()
+        runCommand(command, "", [])
+      },
+    })),
+    "No matching commands",
+  )
+}
+
+function requestFiles(query: string) {
+  clearTimeout(fileTimer)
+  const id = ++fileRequest
+  if (menuKind !== "files") openMenu("files", "Files", [], "Searching…")
+  fileTimer = setTimeout(() => post({ type: "findFiles", id, query }), 120)
+}
+
+function showFiles(id: number, items: string[]) {
+  if (id !== fileRequest || menuKind !== "files") return
+  openMenu(
+    "files",
+    "Files",
+    items.map((path) => ({
+      label: path.split("/").filter(Boolean).at(-1) ?? path,
+      detail: path,
+      icon: path.endsWith("/") ? "folder" : "file",
+      pick: () => addMention(path.replace(/\/$/, "")),
+    })),
+    "No matching files",
+  )
+}
+
+function addMention(path: string) {
+  const caret = input.selectionStart ?? input.value.length
+  const before = input.value.slice(0, caret).replace(/@([^\s@]*)$/, `@${path} `)
+  input.value = before + input.value.slice(caret)
+  input.setSelectionRange(before.length, before.length)
+  mentions.add(path)
+  closeMenu()
+  renderChips()
+  autosize()
+  input.focus()
+}
+
+function insertTrigger(char: "@" | "/") {
+  if (char === "/") {input.value = "/" + input.value.replace(/^\//, "")}
+  else {
+    const caret = input.selectionStart ?? input.value.length
+    const pad = caret > 0 && !/\s$/.test(input.value.slice(0, caret)) ? " @" : "@"
+    input.value = input.value.slice(0, caret) + pad + input.value.slice(caret)
+    input.setSelectionRange(caret + pad.length, caret + pad.length)
+  }
+  input.focus()
+  if (char === "/") input.setSelectionRange(1, 1)
+  updateTriggerMenu()
+}
+
+function onKeyDown(event: KeyboardEvent) {
+  if (event.isComposing) return
+  if (!menu.hidden && menuItems.length > 0) {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault()
+      const step = event.key === "ArrowDown" ? 1 : -1
+      return highlight((menuIndex + step + menuItems.length) % menuItems.length)
+    }
+    if (event.key === "Enter" || event.key === "Tab") {
+      event.preventDefault()
+      return menuItems[menuIndex]?.pick()
+    }
+  }
+  if (event.key === "Escape" && !menu.hidden) {
+    event.preventDefault()
+    return closeMenu()
+  }
+  if (event.key === "Tab" && event.shiftKey) {
+    event.preventDefault()
+    return cycleMode()
+  }
+  if (event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault()
+    submit()
+  }
+}
+
+function cycleMode() {
+  const state = current
+  if (!state || state.agents.length < 2) return
+  const index = state.agents.findIndex((agent) => agent.id === state.agent)
+  const next = state.agents[(index + 1) % state.agents.length]
+  post({ type: "selectAgent", id: next.id })
+}
+
+// ---------- rendering ----------
+
 function renderOverlay(state: ViewState) {
   const connection = state.connection
   overlay.hidden = connection.status === "ready"
   messages.hidden = connection.status !== "ready"
   if (connection.status === "idle" || connection.status === "starting")
-    return overlay.replaceChildren(h("div", { class: "status" }, "Starting ShobAI Code…"))
+    return overlay.replaceChildren(h("div", { class: "status" }, h("span", { class: "spinner" }), "Starting ShobAI Code…"))
   if (connection.status === "installing") {
     return overlay.replaceChildren(
       h("div", { class: "status" }, `Setting up ShobAI Code (one-time download): ${connection.percent}%`),
@@ -125,11 +438,7 @@ function renderOverlay(state: ViewState) {
   if (connection.status === "error") {
     return overlay.replaceChildren(
       h("div", { class: "status error-text" }, connection.message),
-      h(
-        "div",
-        { class: "actions" },
-        button("Restart", () => post({ type: "restart" }), "primary"),
-      ),
+      h("div", { class: "actions" }, button("Restart", () => post({ type: "restart" }), "primary")),
     )
   }
 }
@@ -150,6 +459,37 @@ function renderBanner(state: ViewState) {
   banner.replaceChildren(...items)
 }
 
+function emptyState() {
+  const suggestion = (text: string) =>
+    button(
+      text,
+      () => {
+        input.value = text
+        autosize()
+        input.focus()
+      },
+      "suggestion",
+    )
+  return h(
+    "div",
+    { class: "empty" },
+    h("div", { class: "empty-logo" }, "S"),
+    h("div", { class: "empty-title" }, "What should we build?"),
+    h(
+      "div",
+      { class: "empty-sub" },
+      "ShobAI Code reads your project, edits files and runs commands. The open file goes along as context.",
+    ),
+    h(
+      "div",
+      { class: "suggestions" },
+      suggestion("Explain how this project is organised"),
+      suggestion("Find and fix a bug in the current file"),
+      suggestion("Write tests for the current file"),
+    ),
+  )
+}
+
 function renderMessages(state: ViewState, switched: boolean) {
   if (switched) {
     rendered.clear()
@@ -166,9 +506,18 @@ function renderMessages(state: ViewState, switched: boolean) {
   const ids = new Set(state.messages.map((message) => message.id))
   rendered.forEach((_, id) => !ids.has(id) && rendered.delete(id))
   if (state.busy && !state.messages.some((message) => message.kind === "assistant" && message.streaming))
-    elements.push(h("div", { class: "thinking" }, "Working…"))
-  messages.replaceChildren(...(elements.length > 0 ? elements : [empty]))
+    elements.push(h("div", { class: "thinking" }, h("span", { class: "spinner" }), "Working…"))
+  messages.replaceChildren(...(elements.length > 0 ? elements : [emptyState()]))
   if (nearBottom || switched) messages.scrollTop = messages.scrollHeight
+}
+
+function copyButton(text: () => string) {
+  const element = button(icon("copy"), () => {
+    post({ type: "copy", text: text() })
+    element.replaceChildren(icon("check"))
+    setTimeout(() => element.replaceChildren(icon("copy")), 1200)
+  }, "copy", "Copy")
+  return element
 }
 
 function renderMessage(message: ViewMessage): HTMLElement {
@@ -178,16 +527,21 @@ function renderMessage(message: ViewMessage): HTMLElement {
       { class: "message user" },
       h("div", { class: "user-text" }, message.text),
       message.files.length > 0 &&
-        h("div", { class: "files" }, ...message.files.map((file) => h("span", { class: "file-chip" }, file))),
+        h("div", { class: "files" }, ...message.files.map((file) => h("span", { class: "file-chip" }, icon("file"), file))),
     )
   }
   if (message.kind === "notice")
     return h("div", { class: "message notice-line" }, message.text, message.error && errorBox(message.error))
+  const text = () =>
+    message.parts
+      .flatMap((part) => (part.type === "text" ? [part.text] : []))
+      .join("\n\n")
+      .trim()
   return h(
     "div",
     { class: "message assistant" },
     ...message.parts.map((part) => renderPart(message.id, part)),
-    message.streaming && h("span", { class: "cursor" }, "▍"),
+    message.streaming && h("span", { class: "cursor" }),
     message.retry &&
       h(
         "div",
@@ -195,19 +549,15 @@ function renderMessage(message: ViewMessage): HTMLElement {
         `${message.retry.message} — retrying${message.retry.retryAt ? ` at ${new Date(message.retry.retryAt).toLocaleTimeString()}` : ""} (attempt ${message.retry.attempt}).`,
       ),
     message.error && errorBox(message.error),
+    !message.streaming && text() && h("div", { class: "message-actions" }, copyButton(text)),
   )
 }
 
 function renderPart(messageID: string, part: ViewPart): HTMLElement {
   if (part.type === "text") return markdown(part.text)
-  if (part.type === "reasoning") {
-    return h(
-      "details",
-      { class: "reasoning" },
-      h("summary", {}, "Thinking"),
-      h("div", { class: "reasoning-text" }, part.text),
-    )
-  }
+  if (part.type === "reasoning") 
+    return h("details", { class: "reasoning" }, h("summary", {}, "Thinking"), h("div", { class: "reasoning-text" }, part.text))
+  
   const id = `${messageID}:${part.key}`
   const details = h(
     "details",
@@ -215,7 +565,7 @@ function renderPart(messageID: string, part: ViewPart): HTMLElement {
     h(
       "summary",
       {},
-      h("span", { class: "tool-status", title: part.status }, statusIcon(part.status)),
+      h("span", { class: `tool-status ${part.status}`, title: part.status }),
       h("span", { class: "tool-title" }, part.title),
     ),
     part.error && h("div", { class: "error-text" }, part.error),
@@ -235,14 +585,11 @@ function diffList(messageID: string, diffs: ViewFileDiff[]) {
       h(
         "div",
         { class: "diff" },
+        icon("file"),
         h("span", { class: "diff-file", title: diff.file }, diff.file),
         h("span", { class: "added" }, `+${diff.additions}`),
         h("span", { class: "removed" }, `-${diff.deletions}`),
-        button(
-          "Open diff",
-          () => post({ type: "openDiff", messageID, diff, pending: messageID === "permission" }),
-          "link",
-        ),
+        button("Open diff", () => post({ type: "openDiff", messageID, diff, pending: messageID === "permission" }), "link"),
       ),
     ),
   )
@@ -272,25 +619,81 @@ function renderPermissions(state: ViewState) {
 }
 
 function renderComposer(state: ViewState) {
-  const ready = state.connection.status === "ready" && !state.signin
-  input.disabled = !ready
+  const ok = ready()
+  input.disabled = !ok
   input.placeholder = state.signin
     ? "Sign in to ShobAI to start chatting."
-    : "Ask ShobAI Code…  (Enter to send, Shift+Enter for a new line)"
-  send.hidden = state.busy
-  stop.hidden = !state.busy
-  send.toggleAttribute("disabled", !ready)
-  const options = state.models.map((model) => h("option", { value: model.key }, model.name))
-  models.replaceChildren(...(options.length > 0 ? options : [h("option", { value: "" }, "Default model")]))
-  models.value = state.model ?? ""
-  models.disabled = options.length < 2
-  contextChip.hidden = !state.context
-  if (!state.context) return
-  contextChip.textContent = state.context.include ? `@ ${state.context.label}` : `@ ${state.context.label} (off)`
-  contextChip.classList.toggle("off", !state.context.include)
-  contextChip.title = state.context.include
-    ? "Sent as context. Click to leave it out."
-    : "Left out. Click to send it as context."
+    : state.agent === "plan"
+      ? "Plan mode: ask for a plan. Nothing will be changed."
+      : "Ask ShobAI Code to build, fix or explain…"
+  composer.classList.toggle("disabled", !ok)
+  composer.classList.toggle("plan", state.agent === "plan")
+  sendButton.hidden = state.busy
+  stopButton.hidden = !state.busy
+  sendButton.toggleAttribute("disabled", !ok)
+
+  const agent = state.agents.find((item) => item.id === state.agent)
+  modeButton.hidden = state.agents.length === 0
+  modeButton.replaceChildren(icon(agent?.id === "plan" ? "plan" : "build"), h("span", {}, agent?.name ?? "Build"), icon("chevron"))
+  const model = state.models.find((item) => item.key === state.model)
+  modelButton.replaceChildren(icon("model"), h("span", { class: "model-name" }, model?.name ?? "Default model"), icon("chevron"))
+  modelButton.toggleAttribute("disabled", state.models.length === 0)
+
+  contextMeter.hidden = state.contextPct === undefined
+  if (state.contextPct !== undefined) {
+    const pct = state.contextPct
+    contextMeter.classList.toggle("high", pct >= 80)
+    contextMeter.style.setProperty("--pct", String(pct))
+    contextMeter.title = `Context ${pct}% full.${pct >= 60 ? " /compact frees it up." : ""}`
+    contextMeter.replaceChildren(h("span", { class: "ring" }), h("span", {}, `${pct}%`))
+  }
+
+  // Menus show the current choice; refresh one that's open.
+  if (menuKind === "mode") openModeMenu()
+  if (menuKind === "model") openModelMenu()
+  renderChips()
+}
+
+function renderChips() {
+  const state = current
+  const items: HTMLElement[] = []
+  if (state?.context) {
+    const chip = button(
+      h("span", { class: "chip-body" }, icon("file"), h("span", {}, state.context.label)),
+      () => post({ type: "toggleContext" }),
+      `chip context${state.context.include ? "" : " off"}`,
+      state.context.include ? "Current file, sent as context. Click to leave it out." : "Left out. Click to send it as context.",
+    )
+    items.push(chip)
+  }
+  const text = input.value
+  for (const file of [...mentions]) {
+    if (!text.includes("@" + file)) {
+      mentions.delete(file)
+      continue
+    }
+    items.push(
+      h(
+        "span",
+        { class: "chip mention" },
+        icon("file"),
+        h("span", {}, file),
+        button(
+          icon("close"),
+          () => {
+            input.value = input.value.replace("@" + file + " ", "").replace("@" + file, "")
+            mentions.delete(file)
+            renderChips()
+            input.focus()
+          },
+          "chip-remove",
+          "Remove",
+        ),
+      ),
+    )
+  }
+  chips.replaceChildren(...items)
+  chips.hidden = items.length === 0
 }
 
 function errorBox(error: ViewError, dismiss?: () => void) {
@@ -299,12 +702,7 @@ function errorBox(error: ViewError, dismiss?: () => void) {
     error.link && button(linkLabel(error), () => post({ type: "openLink", url: error.link! }), "secondary"),
     dismiss && button("Dismiss", dismiss, "link"),
   ]
-  return h(
-    "div",
-    { class: `error-box ${error.kind}` },
-    h("div", {}, error.message),
-    h("div", { class: "actions" }, ...actions),
-  )
+  return h("div", { class: `error-box ${error.kind}` }, h("div", {}, error.message), h("div", { class: "actions" }, ...actions))
 }
 
 function linkLabel(error: ViewError) {
@@ -313,14 +711,14 @@ function linkLabel(error: ViewError) {
   return "Open link"
 }
 
-function statusIcon(status: string) {
-  if (status === "completed") return "✓"
-  if (status === "error") return "✕"
-  return "…"
-}
-
 function markdown(text: string) {
   const element = h("div", { class: "markdown" })
   element.innerHTML = DOMPurify.sanitize(marked.parse(text, { async: false, gfm: true, breaks: false }) as string)
+  // A copy button on each code block.
+  element.querySelectorAll("pre").forEach((pre) => {
+    const wrap = h("div", { class: "code-block" })
+    pre.replaceWith(wrap)
+    wrap.append(pre, copyButton(() => pre.textContent ?? ""))
+  })
   return element
 }

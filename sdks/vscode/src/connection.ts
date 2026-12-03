@@ -5,7 +5,7 @@ import { PROVIDER_ID } from "./constants"
 import { attachService, startPrivateServer, type PrivateServer } from "./server"
 import { classifyError } from "./transcript"
 import type { ConnectionState, ViewAccount, ViewSession } from "./view"
-import type { ModelInfo, ServerEvent, SessionInfo, StructuredError } from "./wire"
+import type { AgentInfo, CommandInfo, ModelInfo, ServerEvent, SessionInfo, StructuredError } from "./wire"
 
 export type CliFinder = (onProgress?: (percent: number) => void) => Promise<{
   command: string | undefined
@@ -26,6 +26,10 @@ export class Connection implements vscode.Disposable {
   accountError?: string
   sessions: ViewSession[] = []
   models: ModelInfo[] = []
+  /** The chat's modes: the server's visible primary agents (Build, Plan). */
+  agents: AgentInfo[] = []
+  /** Slash commands the server offers (/init, /review, …). */
+  commands: CommandInfo[] = []
 
   private server?: PrivateServer
   private events?: AbortController
@@ -92,7 +96,7 @@ export class Connection implements vscode.Disposable {
       if (!(await client.signedIn(PROVIDER_ID).catch(() => true))) this.setSignedOut(true)
       this.setState({ status: "ready" })
       this.listen()
-      await Promise.all([this.loadSessions(), this.loadModels(), this.loadAccount()])
+      await Promise.all([this.loadSessions(), this.loadModels(), this.loadAccount(), this.loadTools()])
     } catch (error) {
       this.disconnect()
       this.setState({ status: "error", message: errorMessage(error) })
@@ -219,11 +223,30 @@ export class Connection implements vscode.Disposable {
     this.changed.fire()
   }
 
-  private async loadModels() {
+  /** Modes and slash commands; they only change with the project's config, so once per connection is enough. */
+  private async loadTools() {
+    const client = this.client
+    if (!client) return
+    const [agents, commands] = await Promise.all([
+      client.agents(this.directory).catch(() => [] as AgentInfo[]),
+      client.commands(this.directory).catch(() => [] as CommandInfo[]),
+    ])
+    if (this.client !== client) return
+    this.agents = agents.filter((agent) => agent.mode === "primary" && !agent.hidden)
+    this.commands = commands
+    this.changed.fire()
+  }
+
+  private async loadModels(attempt = 0) {
     const client = this.client
     if (!client) return
     const models = await client.models(this.directory).catch(() => [])
     if (this.client !== client) return
+    // A fresh server loads the account's models a few seconds after it first sees the folder: until then it lists
+    // none, or only the signed-out placeholder. Look again shortly, so the picker doesn't stay on one model.
+    const placeholder = models.filter((model) => model.providerID === PROVIDER_ID).length <= 1
+    if (placeholder && attempt < 4 && !this.signin)
+      this.debounce("models-retry", () => this.loadModels(attempt + 1), 3000 * (attempt + 1))
     const enabled = models.filter((model) => model.enabled)
     // Until the CLI drops upstream's providers, the server also lists their models; show ShobAI's when it has them.
     const shobai = enabled.filter((model) => model.providerID === PROVIDER_ID)

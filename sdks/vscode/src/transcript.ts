@@ -20,6 +20,10 @@ export class Transcript {
   busy = false
   /** The model the session last ran on. */
   model?: ModelRef
+  /** The agent (mode) the session last ran as. */
+  agent?: string
+  /** Tokens in the model's context after the last reply: how full the context is. */
+  contextTokens?: number
   private rev = 0
   // Edit previews from permission requests, keyed by tool part. The `write` tool's result carries no diff, so its
   // permission request is the only place the change shows up.
@@ -31,6 +35,14 @@ export class Transcript {
   load(list: MessageInfo[]) {
     this.model =
       list.flatMap((item) => (item.type === "assistant" && item.model ? [item.model] : [])).at(-1) ?? this.model
+    this.agent = list.flatMap((item) => (item.type === "assistant" && item.agent ? [item.agent] : [])).at(-1) ?? this.agent
+    // A compaction empties the context; until the next reply, count from zero.
+    const last = [...list].reverse().find((item) => (item.type === "assistant" && item.tokens) || item.type === "compaction")
+    if (last?.type === "compaction" && last.status === "completed") this.contextTokens = undefined
+    if (last?.type === "assistant" && last.tokens) {
+      const t = last.tokens
+      this.contextTokens = t.input + t.output + t.reasoning + t.cache.read + t.cache.write
+    }
     const live = new Map(
       this.messages.flatMap((message) =>
         message.kind === "assistant" && message.streaming ? [[message.id, message] as const] : [],

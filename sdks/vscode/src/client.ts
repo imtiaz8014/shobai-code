@@ -1,5 +1,8 @@
 import type { Endpoint } from "./server"
 import type {
+  AgentInfo,
+  CommandInfo,
+  FileMatch,
   MessageInfo,
   ModelInfo,
   ModelRef,
@@ -75,8 +78,8 @@ export class ApiClient {
     return (await this.request<{ data: SessionInfo }>("GET", `/api/session/${encodeURIComponent(sessionID)}`)).data
   }
 
-  async createSession(directory: string, model: ModelRef | undefined) {
-    const body = { location: { directory }, ...(model ? { model } : {}) }
+  async createSession(directory: string, model: ModelRef | undefined, agent?: string) {
+    const body = { location: { directory }, ...(model ? { model } : {}), ...(agent ? { agent } : {}) }
     return (await this.request<{ data: SessionInfo }>("POST", "/api/session", body)).data
   }
 
@@ -102,6 +105,37 @@ export class ApiClient {
 
   switchModel(sessionID: string, model: ModelRef) {
     return this.request("POST", `/api/session/${encodeURIComponent(sessionID)}/model`, { model })
+  }
+
+  switchAgent(sessionID: string, agent: string) {
+    return this.request("POST", `/api/session/${encodeURIComponent(sessionID)}/agent`, { agent })
+  }
+
+  /** Runs a slash command such as /review; `text` is its arguments. */
+  command(sessionID: string, name: string, text: string, files: PromptFile[]) {
+    return this.request("POST", `/api/session/${encodeURIComponent(sessionID)}/command`, {
+      name,
+      text,
+      ...(files.length > 0 ? { files } : {}),
+    })
+  }
+
+  /** Summarises the chat so far, to free up the model's context. */
+  compact(sessionID: string) {
+    return this.request("POST", `/api/session/${encodeURIComponent(sessionID)}/compact`, {})
+  }
+
+  async agents(directory: string) {
+    return (await this.request<{ data: AgentInfo[] }>("GET", `/api/agent?${locationQuery(directory)}`)).data
+  }
+
+  async commands(directory: string) {
+    return (await this.request<{ data: CommandInfo[] }>("GET", `/api/command?${locationQuery(directory)}`)).data
+  }
+
+  async findFiles(directory: string, query: string) {
+    const params = new URLSearchParams({ "location[directory]": directory, query })
+    return (await this.request<{ data: FileMatch[] }>("GET", `/api/fs/find?${params}`)).data
   }
 
   async models(directory: string) {

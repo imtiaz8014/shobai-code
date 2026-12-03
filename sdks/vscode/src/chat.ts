@@ -8,8 +8,8 @@ import { errorMessage, viewSession, type Connection } from "./connection"
 import { CHAT_VIEW_TYPE, DIFF_SCHEME } from "./constants"
 import { applyPatch, reversePatch } from "./patch"
 import { Transcript, toolDiffs } from "./transcript"
-import type { HostMessage, ViewFileDiff, ViewModel, ViewPermission, ViewState, WebviewMessage } from "./view"
-import type { ModelInfo, ModelRef, PermissionRequest, PromptFile, ServerEvent, SessionInfo } from "./wire"
+import type { HostMessage, ViewCommand, ViewFileDiff, ViewModel, ViewPermission, ViewState, WebviewMessage } from "./view"
+import type { CommandInfo, ModelInfo, ModelRef, PermissionRequest, PromptFile, ServerEvent, SessionInfo } from "./wire"
 
 export type ChatActions = {
   signIn(): void
@@ -75,6 +75,8 @@ export class ChatTab implements vscode.Disposable {
   private client?: ApiClient
   /** The model the user picked, sent when creating a session; otherwise the server's default applies. */
   private pickedModel?: ModelRef
+  /** The mode the user picked before the chat has a session (or since its last reply). */
+  private pickedAgent?: string
   private permissions: PermissionRequest[] = []
   /** Whether a session is this chat's or one of its subagent sessions, whose permission requests show here too. */
   private family = new Map<string, Promise<boolean>>()
@@ -86,6 +88,8 @@ export class ChatTab implements vscode.Disposable {
     permissions: [],
     models: [],
     signin: false,
+    agents: [],
+    commands: [],
   }
   private flush?: NodeJS.Timeout
   private timers = new Map<string, NodeJS.Timeout>()
@@ -205,7 +209,16 @@ export class ChatTab implements vscode.Disposable {
       case "ready":
         return this.render()
       case "send":
-        return this.send(message.text)
+        return this.send(message.text, message.files ?? [])
+      case "command":
+        return this.runCommand(message.name, message.text, message.files ?? [])
+      case "selectAgent":
+        return this.selectAgent(message.id)
+      case "findFiles":
+        return this.findFiles(message.id, message.query)
+      case "copy":
+        await vscode.env.clipboard.writeText(message.text)
+        return void vscode.window.setStatusBarMessage("Copied", 1500)
       case "stop":
         if (this.state.sessionID) await this.client?.interrupt(this.state.sessionID)
         return
@@ -238,17 +251,72 @@ export class ChatTab implements vscode.Disposable {
     }
   }
 
-  private async send(text: string) {
+  private async send(text: string, mentions: string[]) {
     const client = this.client
     if (!client || !text.trim()) return
     if (this.connection.signin || !(await this.connection.verifySignIn())) return this.actions.signIn()
     const sessionID = this.state.sessionID ?? (await this.createSession(client))
+    await client.prompt(sessionID, text, this.promptFiles(mentions))
+  }
+
+  /** A slash command: the extension's own (/compact) or the server's (/init, /review, …). */
+  private async runCommand(name: string, text: string, mentions: string[]) {
+    const client = this.client
+    if (!client) return
+    if (this.connection.signin || !(await this.connection.verifySignIn())) return this.actions.signIn()
+    if (name === "compact") {
+      if (!this.state.sessionID) return this.note("There's nothing to compact yet: this chat is empty.")
+      await client.compact(this.state.sessionID)
+      return this.note("Summarising this chat to free up context…")
+    }
+    const sessionID = this.state.sessionID ?? (await this.createSession(client))
+    await client.command(sessionID, name, text, this.promptFiles(mentions))
+  }
+
+  /** The current file (unless switched off) and the files added with @, as attachments the server reads from disk. */
+  private promptFiles(mentions: string[]): PromptFile[] {
     const files = this.includeContext ? contextFiles(this.editors.editor) : []
-    await client.prompt(sessionID, text, files)
+    const seen = new Set(files.map((file) => file.name))
+    for (const mention of mentions) {
+      if (seen.has(mention)) continue
+      seen.add(mention)
+      files.push({ uri: pathToFileURL(this.resolvePath(mention)).href, name: mention })
+    }
+    return files
+  }
+
+  private async selectAgent(id: string) {
+    if (!this.connection.agents.some((agent) => agent.id === id)) return
+    this.pickedAgent = id
+    if (this.transcript) this.transcript.agent = id
+    this.render()
+    if (this.state.sessionID) await this.client?.switchAgent(this.state.sessionID, id)
+  }
+
+  private async findFiles(id: number, query: string) {
+    const client = this.client
+    if (!client) return
+    const found = await client.findFiles(this.connection.directory, query).catch(() => [])
+    const items = found.slice(0, 30).map((item) => item.path.replace(/\\/g, "/"))
+    void this.panel.webview.postMessage({ type: "files", id, items } satisfies HostMessage)
+  }
+
+  private note(text: string) {
+    this.state.notice = text
+    this.render()
+    clearTimeout(this.timers.get("note"))
+    this.timers.set(
+      "note",
+      setTimeout(() => {
+        if (this.state.notice !== text) return
+        this.state.notice = undefined
+        this.render()
+      }, 6000),
+    )
   }
 
   private async createSession(client: ApiClient) {
-    const session = await client.createSession(this.connection.directory, this.pickedModel)
+    const session = await client.createSession(this.connection.directory, this.pickedModel, this.pickedAgent)
     // Show it in the sidebar now; the server's session.created event refreshes the list after.
     if (!this.connection.sessions.some((item) => item.id === session.id))
       this.connection.sessions = [viewSession(session), ...this.connection.sessions]
@@ -269,6 +337,7 @@ export class ChatTab implements vscode.Disposable {
   private startTranscript(session: SessionInfo) {
     this.transcript = new Transcript(session.id)
     this.transcript.model = session.model
+    this.transcript.agent = session.agent ?? this.pickedAgent
     this.family = new Map([[session.id, Promise.resolve(true)]])
     this.transcript.busy = session.time.busy !== undefined && (session.time.idle ?? 0) < session.time.busy
     this.state.sessionID = session.id
@@ -427,6 +496,12 @@ export class ChatTab implements vscode.Disposable {
       const model = this.transcript?.model ?? this.pickedModel
       this.state.models = viewModels(this.connection.models, model)
       this.state.model = model ? modelKey(model) : ""
+      const agents = this.connection.agents
+      this.state.agents = agents.map((agent) => ({ id: agent.id, name: agent.name, description: agent.description }))
+      const agent = this.transcript?.agent ?? this.pickedAgent
+      this.state.agent = agents.some((item) => item.id === agent) ? agent : agents[0]?.id
+      this.state.commands = viewCommands(this.connection.commands, this.state.agents)
+      this.state.contextPct = contextShare(this.transcript?.contextTokens, this.connection.models, model)
       void this.panel.webview.postMessage({ type: "state", state: this.state } satisfies HostMessage)
     }, 40)
   }
@@ -504,6 +579,43 @@ function viewModels(models: ModelInfo[], chosen: ModelRef | undefined): ViewMode
   if (!chosen) return [{ key: "", name: "Default model" }, ...list]
   if (list.some((model) => model.key === modelKey(chosen))) return list
   return [{ key: modelKey(chosen), name: chosen.id }, ...list]
+}
+
+/** The extension's own commands first, then the server's. */
+function viewCommands(commands: CommandInfo[], agents: { id: string; name: string }[]): ViewCommand[] {
+  const own: ViewCommand[] = [
+    { name: "new", description: "Start a new chat", builtin: true },
+    { name: "model", description: "Switch the model", builtin: true },
+    { name: "compact", description: "Summarise this chat to free up context", builtin: true },
+    ...agents.map((agent) => ({
+      name: agent.id,
+      description: agent.id === "plan" ? "Plan mode: read and plan, no changes" : `Switch to ${agent.name} mode`,
+      builtin: true,
+    })),
+  ]
+  const taken = new Set(own.map((command) => command.name))
+  return [
+    ...own,
+    ...commands
+      .filter((command) => !taken.has(command.name))
+      .map((command) => ({ name: command.name, description: describeCommand(command) })),
+  ]
+}
+
+function describeCommand(command: CommandInfo) {
+  if (command.name === "init") return "Set up AGENTS.md: notes about this project for the agent"
+  if (command.name === "review") return "Review changes (uncommitted, a commit, a branch or a PR)"
+  if (command.name === "goal") return "Keep working until a goal is met"
+  const text = command.description ?? ""
+  return text ? text[0].toUpperCase() + text.slice(1) : ""
+}
+
+/** How full the model's context is, as a whole percentage. */
+export function contextShare(tokens: number | undefined, models: ModelInfo[], model: ModelRef | undefined) {
+  if (!tokens || !model) return undefined
+  const limit = models.find((item) => item.providerID === model.providerID && item.id === model.id)?.limit?.context
+  if (!limit) return undefined
+  return Math.min(100, Math.max(0, Math.round((tokens / limit) * 100)))
 }
 
 function viewPermission(request: PermissionRequest): ViewPermission {
