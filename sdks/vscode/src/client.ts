@@ -33,6 +33,13 @@ export class ApiClient {
     return this.request<{ version: string }>("GET", "/api/info")
   }
 
+  /** Whether a ShobAI sign-in is saved. It doesn't check that the sign-in is still valid; a failed turn shows that. */
+  async signedIn(integrationID: string) {
+    const list = (await this.request<{ data: { integrationID?: string; active?: boolean }[] }>("GET", "/api/credential"))
+      .data
+    return list.some((credential) => credential.integrationID === integrationID && credential.active !== false)
+  }
+
   async listSessions(directory: string) {
     const query = new URLSearchParams({ directory, limit: "50", order: "desc", parentID: "null", archived: "false" })
     return (await this.request<{ data: SessionInfo[] }>("GET", `/api/session?${query}`)).data

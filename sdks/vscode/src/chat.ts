@@ -53,6 +53,8 @@ export class ChatPanel implements vscode.WebviewViewProvider, vscode.Disposable 
   private flush?: NodeJS.Timeout
   private timers = new Map<string, NodeJS.Timeout>()
   private connecting?: Promise<void>
+  /** While signed out, checks every few seconds for a new sign-in from `shobai login`. */
+  private signinWatch?: NodeJS.Timeout
   private readonly disposables: vscode.Disposable[] = []
   private readonly diffContents = new Map<string, string>()
 
@@ -128,6 +130,8 @@ export class ChatPanel implements vscode.WebviewViewProvider, vscode.Disposable 
             })
       this.client = new ApiClient(endpoint)
       await this.client.info()
+      // Ask for a sign-in up front, not after the first message fails.
+      if (!(await this.isSignedIn(this.client))) this.setSignedOut(true)
       this.setConnection({ status: "ready" })
       this.listen()
       await Promise.all([this.loadSessions(), this.loadModels()])
@@ -139,7 +143,42 @@ export class ChatPanel implements vscode.WebviewViewProvider, vscode.Disposable 
     }
   }
 
+  /** True when unsure, so a server without the credential endpoint still works; a failed turn then asks to sign in. */
+  private isSignedIn(client: ApiClient) {
+    return client.signedIn(PROVIDER_ID).catch(() => true)
+  }
+
+  /**
+   * Shows the sign-in banner. `watch` (no sign-in saved) also checks for a new one every few seconds; an expired
+   * sign-in is still saved, so then the panel rechecks only after the sign-in terminal closes.
+   */
+  private setSignedOut(watch: boolean) {
+    this.state.signin = true
+    this.render()
+    if (!watch || this.signinWatch) return
+    this.signinWatch = setInterval(() => void this.checkSignIn(), 3000)
+  }
+
+  private stopSigninWatch() {
+    if (this.signinWatch) clearInterval(this.signinWatch)
+    this.signinWatch = undefined
+  }
+
+  private async checkSignIn() {
+    const client = this.client
+    if (!client) return this.stopSigninWatch()
+    const signedIn = await client.signedIn(PROVIDER_ID).catch(() => false)
+    if (!signedIn || this.client !== client) return
+    this.stopSigninWatch()
+    // A private server reads credentials when it starts, so restart it; an attached service only needs a refresh.
+    if (this.server) return void this.restart()
+    this.state.signin = false
+    this.render()
+    void this.loadModels()
+  }
+
   private disconnect() {
+    this.stopSigninWatch()
     this.events?.abort()
     this.events = undefined
     this.server?.stop()
@@ -213,10 +252,7 @@ export class ChatPanel implements vscode.WebviewViewProvider, vscode.Disposable 
     if (event.type === "session.step.ended") return void (this.state.signin = false)
     if (!["session.step.failed", "session.execution.failed", "session.retry.scheduled"].includes(event.type)) return
     const error = event.data.error as StructuredError | undefined
-    if (error && classifyError(error).kind === "signin" && !this.state.signin) {
-      this.state.signin = true
-      this.render()
-    }
+    if (error && classifyError(error).kind === "signin" && !this.state.signin) this.setSignedOut(false)
   }
 
   private async receive(message: WebviewMessage) {
@@ -275,6 +311,7 @@ export class ChatPanel implements vscode.WebviewViewProvider, vscode.Disposable 
   private async send(text: string) {
     const client = this.client
     if (!client || !text.trim()) return
+    if (this.state.signin) return void this.signIn()
     const sessionID = this.state.sessionID ?? (await this.createSession(client))
     const files = this.includeContext ? contextFiles() : []
     await client.prompt(sessionID, text, files)
@@ -400,10 +437,7 @@ export class ChatPanel implements vscode.WebviewViewProvider, vscode.Disposable 
     const watcher = vscode.window.onDidCloseTerminal((closed) => {
       if (closed !== terminal) return
       watcher.dispose()
-      // A private server reads credentials when it starts, so restart it; an attached service only needs a refresh.
-      if (this.server) return void this.restart()
-      this.state.signin = false
-      void this.loadModels()
+      void this.checkSignIn()
     })
     this.disposables.push(watcher)
   }

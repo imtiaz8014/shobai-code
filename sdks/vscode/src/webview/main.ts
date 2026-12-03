@@ -77,7 +77,7 @@ document.addEventListener("click", (event) => {
 
 function submit() {
   const text = input.value.trim()
-  if (!text || current?.connection.status !== "ready") return
+  if (!text || current?.connection.status !== "ready" || current.signin) return
   post({ type: "send", text })
   input.value = ""
 }
@@ -285,8 +285,11 @@ function renderPermissions(state: ViewState) {
 }
 
 function renderComposer(state: ViewState) {
-  const ready = state.connection.status === "ready"
+  const ready = state.connection.status === "ready" && !state.signin
   input.disabled = !ready
+  input.placeholder = state.signin
+    ? "Sign in to ShobAI to start chatting."
+    : "Ask ShobAI Code…  (Enter to send, Shift+Enter for a new line)"
   send.hidden = state.busy
   stop.hidden = !state.busy
   send.toggleAttribute("disabled", !ready)
