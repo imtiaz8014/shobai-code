@@ -1,6 +1,6 @@
 import * as vscode from "vscode"
 import { webviewHtml } from "./chat"
-import type { Connection } from "./connection"
+import { errorMessage, type Connection } from "./connection"
 import type { SidebarHostMessage, SidebarMessage, SidebarState } from "./view"
 
 export type SidebarActions = {
@@ -52,6 +52,14 @@ export class Sidebar implements vscode.WebviewViewProvider, vscode.Disposable {
         return this.actions.newChat()
       case "openSession":
         return this.actions.openChat(message.sessionID)
+      case "renameSession":
+        return this.connection.renameSession(message.sessionID, message.title).catch((error) => this.fail("Couldn't rename the chat", error))
+      case "archiveSession":
+        return this.connection
+          .archiveSession(message.sessionID, message.archived)
+          .catch((error) => this.fail(message.archived ? "Couldn't archive the chat" : "Couldn't restore the chat", error))
+      case "showArchived":
+        return this.connection.showArchived(message.show).catch((error) => this.fail("Couldn't load the archived chats", error))
       case "signin":
         return this.actions.signIn()
       case "signout":
@@ -70,6 +78,10 @@ export class Sidebar implements vscode.WebviewViewProvider, vscode.Disposable {
     }
   }
 
+  private fail(what: string, error: unknown) {
+    void vscode.window.showErrorMessage(`${what}: ${errorMessage(error)}`)
+  }
+
   render() {
     if (this.flush) return
     this.flush = setTimeout(() => {
@@ -80,7 +92,8 @@ export class Sidebar implements vscode.WebviewViewProvider, vscode.Disposable {
         signin: connection.signin,
         account: connection.account,
         accountError: connection.accountError,
-        sessions: connection.sessions,
+        sessions: connection.sessions.map((session) => ({ ...session, activity: connection.activity.of(session.id) })),
+        archived: connection.archived,
         ...this.actions.openChats(),
       }
       void this.view?.webview.postMessage({ type: "state", state } satisfies SidebarHostMessage)

@@ -54,7 +54,8 @@ export type ViewPermission = {
   diffs: ViewFileDiff[]
 }
 
-export type ViewSession = { id: string; title: string; updated: number }
+/** `activity`: a spinner while it works, a dot when it waits for you or finished while you were elsewhere. */
+export type ViewSession = { id: string; title: string; updated: number; activity?: "waiting" | "busy" | "done" }
 
 /** `efforts`: the model's effort levels (its variants, such as low, medium, high); empty when it has none. */
 export type ViewModel = { key: string; name: string; efforts: string[]; group?: string }
@@ -93,6 +94,8 @@ export type SidebarState = {
   /** Set when the account couldn't be loaded (offline, ShobAI unreachable). */
   accountError?: string
   sessions: ViewSession[]
+  /** Archived chats, when the list is shown. */
+  archived?: ViewSession[]
   /** Chats open in a tab, and the one in the active tab. */
   open: string[]
   active?: string
@@ -104,6 +107,9 @@ export type SidebarMessage =
   | { type: "ready" }
   | { type: "newChat" }
   | { type: "openSession"; sessionID: string }
+  | { type: "renameSession"; sessionID: string; title: string }
+  | { type: "archiveSession"; sessionID: string; archived: boolean }
+  | { type: "showArchived"; show: boolean }
   | { type: "signin" }
   | { type: "signout" }
   | { type: "refreshAccount" }

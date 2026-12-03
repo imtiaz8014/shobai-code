@@ -156,7 +156,10 @@ export class ChatTab implements vscode.Disposable {
     this.state.connection = connection.state
     this.state.signin = connection.signin
     const session = connection.sessions.find((item) => item.id === this.state.sessionID)
-    this.panel.title = shortTitle(session?.title ?? (this.state.sessionID ? "Chat" : "New chat"))
+    const activity = this.state.sessionID ? connection.activity.of(this.state.sessionID) : undefined
+    // A dot on a background tab whose chat finished or waits for an approval, as in the sidebar.
+    const dot = activity === "done" || activity === "waiting" ? "● " : ""
+    this.panel.title = dot + shortTitle(session?.title ?? (this.state.sessionID ? "Chat" : "New chat"))
     if (connection.client !== this.client) {
       this.client = connection.client
       this.transcript = undefined

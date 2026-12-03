@@ -19,6 +19,8 @@ Open the ShobAI Code icon in the activity bar.
 - **Account and usage:** your plan and how much of today's or this month's usage is used, with a link to the full Usage page. Sign in or out here.
 - **New chat:** opens a chat in an editor tab. Open several side by side.
 - **Chat history:** the chats in this folder, newest first. Click one to reopen it in a tab, or to jump to its tab if it's already open.
+- **Status:** a spinner shows a chat that is working, an amber dot one waiting for your approval, and a blue dot (with the name in bold) one that finished while you were in another tab, until you open it. A background chat tab shows the dot in its title too.
+- **Rename and archive:** hover over a chat for the rename and archive buttons, or double-click a chat (or press `F2`) to rename it. **Show archived chats** lists archived chats with a restore button; sending a message in an archived chat also brings it back.
 
 ### Chat tabs
 

@@ -134,24 +134,132 @@ function accountCard(info: ViewAccount): Child[] {
   ]
 }
 
+const ICONS: Record<string, string> = {
+  rename:
+    '<path d="M10.5 2.5 13.5 5.5 6 13H3v-3z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>',
+  archive:
+    '<path d="M2.5 3.5h11v3h-11zM3.5 6.5v6h9v-6M6.5 9h3" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"/>',
+  restore:
+    '<path d="M3 8a5 5 0 1 0 1.6-3.7M3 2.5v2.8h2.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>',
+}
+
+function iconButton(name: string, label: string, onClick: () => void) {
+  const element = h("button", { type: "button", class: "history-action", title: label, "aria-label": label })
+  element.innerHTML = `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">${ICONS[name]}</svg>`
+  element.addEventListener("click", (event) => {
+    event.stopPropagation()
+    onClick()
+  })
+  return element
+}
+
+/** The chat being renamed. While set, state updates wait so the text box keeps its focus and text. */
+let editing: string | undefined
+let lastState: SidebarState | undefined
+let archivedShown = false
+
 function renderHistory(state: SidebarState) {
+  lastState = state
+  if (editing) return
   const open = new Set(state.open)
   const items = state.sessions.map((session) => historyItem(session, open.has(session.id), session.id === state.active))
+  const archived = state.archived
+  archivedShown = archived !== undefined
   history.replaceChildren(
     h("div", { class: "history-title" }, "Chats"),
     ...(items.length > 0 ? items : [h("div", { class: "muted" }, "No chats in this folder yet.")]),
+    button(
+      archived ? "Hide archived chats" : "Show archived chats",
+      () => post({ type: "showArchived", show: !archivedShown }),
+      "link history-toggle",
+    ),
+    ...(archived
+      ? archived.length > 0
+        ? archived.map(archivedItem)
+        : [h("div", { class: "muted" }, "No archived chats.")]
+      : []),
   )
 }
 
+const ACTIVITY_LABEL = {
+  busy: "Working",
+  waiting: "Waiting for your approval",
+  done: "Finished, not opened yet",
+} as const
+
 function historyItem(session: ViewSession, open: boolean, active: boolean) {
+  const activity = session.activity
   const item = h(
-    "button",
-    { type: "button", class: `history-item${active ? " active" : ""}`, title: session.title },
+    "div",
+    {
+      class: `history-item${active ? " active" : ""}${activity === "done" ? " unseen" : ""}`,
+      role: "button",
+      tabindex: "0",
+      title: activity ? `${session.title} (${ACTIVITY_LABEL[activity]})` : session.title,
+    },
+    h("span", { class: `history-mark${activity ? ` ${activity}` : ""}`, "aria-hidden": "true" }),
     h("span", { class: "history-name" }, session.title),
     h("span", { class: "history-time" }, open ? "open" : relativeTime(session.updated)),
+    h(
+      "span",
+      { class: "history-actions" },
+      iconButton("rename", "Rename", () => startRename(item, session)),
+      iconButton("archive", "Archive", () => post({ type: "archiveSession", sessionID: session.id, archived: true })),
+    ),
+  )
+  item.addEventListener("click", () => post({ type: "openSession", sessionID: session.id }))
+  item.addEventListener("dblclick", () => startRename(item, session))
+  item.addEventListener("keydown", (event) => {
+    if (event.target !== item) return
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault()
+      post({ type: "openSession", sessionID: session.id })
+    }
+    if (event.key === "F2") startRename(item, session)
+  })
+  return item
+}
+
+function archivedItem(session: ViewSession) {
+  const item = h(
+    "div",
+    { class: "history-item archived", role: "button", tabindex: "0", title: `${session.title} (archived)` },
+    h("span", { class: "history-mark", "aria-hidden": "true" }),
+    h("span", { class: "history-name" }, session.title),
+    h("span", { class: "history-time" }, relativeTime(session.updated)),
+    h(
+      "span",
+      { class: "history-actions" },
+      iconButton("restore", "Restore", () => post({ type: "archiveSession", sessionID: session.id, archived: false })),
+    ),
   )
   item.addEventListener("click", () => post({ type: "openSession", sessionID: session.id }))
   return item
+}
+
+function startRename(item: HTMLElement, session: ViewSession) {
+  editing = session.id
+  const input = h("input", { class: "history-rename", type: "text", "aria-label": "Chat name" }) as HTMLInputElement
+  input.value = session.title
+  let finished = false
+  const finish = (save: boolean) => {
+    if (finished) return
+    finished = true
+    const title = input.value.trim()
+    if (save && title && title !== session.title) post({ type: "renameSession", sessionID: session.id, title })
+    editing = undefined
+    if (lastState) renderHistory(lastState)
+  }
+  input.addEventListener("keydown", (event) => {
+    event.stopPropagation()
+    if (event.key === "Enter") finish(true)
+    if (event.key === "Escape") finish(false)
+  })
+  input.addEventListener("click", (event) => event.stopPropagation())
+  input.addEventListener("blur", () => finish(true))
+  item.replaceChildren(h("span", { class: "history-mark", "aria-hidden": "true" }), input)
+  input.focus()
+  input.select()
 }
 
 function meterFill(percent: number) {

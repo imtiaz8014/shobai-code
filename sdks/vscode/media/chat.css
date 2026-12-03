@@ -549,25 +549,40 @@ body.sidebar #app {
   margin-bottom: 4px;
 }
 
-button.history-item {
+.history-item {
   display: flex;
   align-items: center;
-  gap: var(--gap);
+  gap: 6px;
   width: 100%;
-  padding: 5px 6px;
+  min-height: 26px;
+  padding: 3px 6px;
   text-align: left;
   color: var(--vscode-foreground);
   background: transparent;
   border-radius: 4px;
+  cursor: pointer;
 }
 
-button.history-item:hover {
+.history-item:hover {
   background: var(--vscode-list-hoverBackground);
 }
 
-button.history-item.active {
+.history-item:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
+.history-item.active {
   color: var(--vscode-list-activeSelectionForeground, var(--vscode-foreground));
   background: var(--vscode-list-activeSelectionBackground, var(--vscode-list-hoverBackground));
+}
+
+.history-item.unseen .history-name {
+  font-weight: 600;
+}
+
+.history-item.archived {
+  opacity: 0.75;
 }
 
 .history-name {
@@ -581,6 +596,84 @@ button.history-item.active {
   flex: none;
   font-size: 0.9em;
   color: var(--vscode-descriptionForeground);
+}
+
+/* Status: a spinner while it works, an amber dot when it waits for you, a blue dot when it finished unseen. */
+.history-mark {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.history-mark.done {
+  background: var(--vscode-notificationsInfoIcon-foreground, #3794ff);
+}
+
+.history-mark.waiting {
+  background: var(--vscode-editorWarning-foreground, #cca700);
+}
+
+.history-mark.busy {
+  width: 10px;
+  height: 10px;
+  border: 2px solid color-mix(in srgb, var(--vscode-foreground) 15%, transparent);
+  border-top-color: var(--vscode-progressBar-background, #0e70c0);
+  animation: spin 0.8s linear infinite;
+}
+
+.history-actions {
+  display: none;
+  flex: none;
+  gap: 2px;
+}
+
+.history-item:hover .history-actions,
+.history-item:focus-within .history-actions {
+  display: inline-flex;
+}
+
+.history-item:hover .history-time,
+.history-item:focus-within .history-time {
+  display: none;
+}
+
+button.history-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  color: var(--vscode-icon-foreground, var(--vscode-foreground));
+  background: transparent;
+  border-radius: 4px;
+}
+
+button.history-action:hover {
+  background: var(--vscode-toolbar-hoverBackground, rgba(128, 128, 128, 0.2));
+}
+
+input.history-rename {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 4px;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-focusBorder);
+  border-radius: 3px;
+  font: inherit;
+}
+
+button.history-toggle {
+  align-self: flex-start;
+  margin-top: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .history-mark.busy {
+    animation-duration: 2.4s;
+  }
 }
 
 /* ---------- 0.3: Claude Code-style composer, menus and messages ---------- */

@@ -69,9 +69,14 @@ export class ApiClient {
     return (await this.credential(integrationID)) !== undefined
   }
 
-  async listSessions(directory: string) {
-    const query = new URLSearchParams({ directory, limit: "50", order: "desc", parentID: "null", archived: "false" })
+  async listSessions(directory: string, archived = false) {
+    const query = new URLSearchParams({ directory, limit: "50", order: "desc", parentID: "null", archived: String(archived) })
     return (await this.request<{ data: SessionInfo[] }>("GET", `/api/session?${query}`)).data
+  }
+
+  /** Renames a chat, or archives (`archived: true`) or restores it. Sending a message also restores one. */
+  updateSession(sessionID: string, change: { title?: string; archived?: boolean }) {
+    return this.request("PATCH", `/api/session/${encodeURIComponent(sessionID)}`, change)
   }
 
   async getSession(sessionID: string) {

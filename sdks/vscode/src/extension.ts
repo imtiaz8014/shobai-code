@@ -89,7 +89,7 @@ export function activate(context: vscode.ExtensionContext) {
       })
   }
 
-  const connection = new Connection(findCli, String(context.extension.packageJSON.version ?? "0"))
+  const connection = new Connection(findCli, String(context.extension.packageJSON.version ?? "0"), context.workspaceState)
   const editors = new EditorTracker()
   const diffs = new DiffStore()
   const tabs = new Set<ChatTab>()
@@ -121,9 +121,14 @@ export function activate(context: vscode.ExtensionContext) {
     const tab = new ChatTab(panel, connection, editors, diffs, context.extensionUri, chatActions, sessionID)
     tabs.add(tab)
     activeTab = tab
+    connection.markSeen(sessionID)
     panel.onDidChangeViewState(() => {
-      if (panel.active) activeTab = tab
-      else if (activeTab === tab) activeTab = undefined
+      if (panel.active) {
+        activeTab = tab
+        connection.markSeen(tab.sessionID)
+      } else if (activeTab === tab) {
+        activeTab = undefined
+      }
       sidebar.render()
     })
     tab.onDidClose(() => {
@@ -143,6 +148,12 @@ export function activate(context: vscode.ExtensionContext) {
     if (existing) return existing.focus()
     addTab(createChatPanel(), sessionID).focus()
   }
+
+  // A chat you are looking at needs no "finished" dot; coming back to the window clears the active chat's.
+  connection.watching = (sessionID) => vscode.window.state.focused && activeTab?.sessionID === sessionID
+  context.subscriptions.push(
+    vscode.window.onDidChangeWindowState((state) => state.focused && connection.markSeen(activeTab?.sessionID)),
+  )
 
   const chatActions: ChatActions = {
     signIn: () => void signIn(),

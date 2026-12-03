@@ -4,6 +4,10 @@ import { ApiClient } from "./client"
 import { PROVIDER_ID } from "./constants"
 import { attachService, startPrivateServer, type PrivateServer } from "./server"
 import { classifyError } from "./transcript"
+import { SessionActivity } from "./activity"
+
+/** Workspace storage for the chats that finished while you were elsewhere. */
+const DONE_KEY = "shobaiCode.unseenChats"
 import type { ConnectionState, ViewAccount, ViewSession } from "./view"
 import type { AgentInfo, CommandInfo, ModelInfo, ServerEvent, SessionInfo, StructuredError } from "./wire"
 
@@ -25,6 +29,12 @@ export class Connection implements vscode.Disposable {
   account?: ViewAccount
   accountError?: string
   sessions: ViewSession[] = []
+  /** Archived chats while the sidebar shows them, otherwise undefined. */
+  archived?: ViewSession[]
+  /** Whether you are looking at a chat right now (set by the extension from the active tab and window focus). */
+  watching: (sessionID: string) => boolean = () => false
+  /** What each chat is doing, for the sidebar's spinner and dots. */
+  readonly activity: SessionActivity
   models: ModelInfo[] = []
   /** The chat's modes: the server's visible primary agents (Build, Plan). */
   agents: AgentInfo[] = []
@@ -47,7 +57,51 @@ export class Connection implements vscode.Disposable {
   constructor(
     private readonly cli: CliFinder,
     private readonly version: string,
-  ) {}
+    memento?: vscode.Memento,
+  ) {
+    this.activity = new SessionActivity(
+      (sessionID) => this.watching(sessionID),
+      memento?.get<string[]>(DONE_KEY) ?? [],
+      (done) => void memento?.update(DONE_KEY, done),
+    )
+  }
+
+  /** You opened or are looking at a chat: its "finished" dot goes. */
+  markSeen(sessionID: string | undefined) {
+    if (sessionID && this.activity.seen(sessionID)) this.changed.fire()
+  }
+
+  async renameSession(sessionID: string, title: string) {
+    const name = title.trim()
+    if (!this.client || !name) return
+    await this.client.updateSession(sessionID, { title: name })
+    await this.loadSessions()
+  }
+
+  async archiveSession(sessionID: string, archived: boolean) {
+    if (!this.client) return
+    await this.client.updateSession(sessionID, { archived })
+    await Promise.all([this.loadSessions(), this.archived ? this.loadArchived() : undefined])
+  }
+
+  /** Shows or hides the archived chats under the chat list. */
+  async showArchived(show: boolean) {
+    if (!show) {
+      this.archived = undefined
+      return this.changed.fire()
+    }
+    this.archived = []
+    await this.loadArchived()
+  }
+
+  private async loadArchived() {
+    const client = this.client
+    if (!client || !this.archived) return
+    const sessions = await client.listSessions(this.directory, true)
+    if (this.client !== client || !this.archived) return
+    this.archived = sessions.map(viewSession)
+    this.changed.fire()
+  }
 
   connect() {
     this.connecting ??= this.open().finally(() => (this.connecting = undefined))
@@ -136,7 +190,10 @@ export class Connection implements vscode.Disposable {
   private handle(event: ServerEvent) {
     this.event.fire(event)
     this.trackSignIn(event)
-    if (["session.created", "session.renamed", "session.deleted", "session.archived"].includes(event.type))
+    if (this.activity.apply(event)) this.changed.fire()
+    if (this.archived && ["session.archived", "session.unarchived", "session.deleted"].includes(event.type))
+      this.debounce("archived", () => this.loadArchived())
+    if (["session.created", "session.renamed", "session.deleted", "session.archived", "session.unarchived"].includes(event.type))
       this.debounce("sessions", () => this.loadSessions())
     if (event.type.startsWith("session.execution.") && event.type !== "session.execution.started") {
       this.debounce("sessions", () => this.loadSessions())
@@ -220,6 +277,7 @@ export class Connection implements vscode.Disposable {
     const sessions = await client.listSessions(this.directory)
     if (this.client !== client) return
     this.sessions = sessions.map(viewSession)
+    this.activity.fromList(sessions)
     this.changed.fire()
   }
 
