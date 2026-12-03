@@ -825,6 +825,12 @@ kbd {
   color: var(--vscode-descriptionForeground);
 }
 
+.menu-group {
+  padding: 8px 8px 2px;
+  font-size: 0.85em;
+  color: var(--vscode-descriptionForeground);
+}
+
 .menu-item {
   display: flex;
   align-items: center;

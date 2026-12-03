@@ -213,7 +213,7 @@ function autosize() {
 
 // ---------- menus (/ commands, @ files, mode, model) ----------
 
-type MenuItem = { label: string; detail?: string; icon?: string; checked?: boolean; pick: () => void }
+type MenuItem = { label: string; detail?: string; icon?: string; checked?: boolean; group?: string; pick: () => void }
 type MenuKind = "slash" | "files" | "mode" | "model" | "effort" | "access" | "add"
 let menuKind: MenuKind | undefined
 let menuItems: MenuItem[] = []
@@ -245,9 +245,15 @@ function openMenu(kind: MenuKind, title: string, items: MenuItem[], empty = "Not
     row.addEventListener("mousemove", () => highlight(index))
     return row
   })
+  // Rows of a group follow one heading; items with no group (such as "Default model") sit above them unheaded.
+  const listed = rows.flatMap((row, index) => {
+    const group = items[index].group
+    const heading = group && group !== items[index - 1]?.group ? [h("div", { class: "menu-group" }, group)] : []
+    return [...heading, row]
+  })
   menu.replaceChildren(
     h("div", { class: "menu-title" }, title),
-    ...(rows.length > 0 ? rows : [h("div", { class: "menu-empty" }, empty)]),
+    ...(listed.length > 0 ? listed : [h("div", { class: "menu-empty" }, empty)]),
   )
   highlight(menuIndex)
 }
@@ -301,6 +307,7 @@ function openModelMenu() {
     state.models.map((model) => ({
       label: model.name,
       icon: "model",
+      group: model.group,
       checked: model.key === state.model,
       pick: () => {
         post({ type: "selectModel", key: model.key })

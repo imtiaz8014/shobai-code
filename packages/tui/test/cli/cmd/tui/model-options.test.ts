@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { go } from "fuzzysort"
-import { prioritizeFavorites, sortModelOptions } from "../../../../src/component/model-options"
+import { modelGroup, prioritizeFavorites, sortModelOptions } from "../../../../src/component/model-options"
 
 describe("prioritizeFavorites", () => {
   test("uses the favorite order captured when the dialog opened", () => {
@@ -101,5 +101,31 @@ describe("sortModelOptions", () => {
 
     expect(sortModelOptions(options, false).map((model) => model.title)).toEqual(serverOrder)
     expect(sortModelOptions(options, true).map((model) => model.title)).toEqual(serverOrder)
+  })
+})
+
+describe("modelGroup", () => {
+  test("groups ShobAI models by their maker, ShobAI's own first", () => {
+    const models = [
+      ["deepseek/deepseek-v4-flash", "DeepSeek V4 Flash"],
+      ["anthropic/claude-sonnet-5.5", "Claude Sonnet 5.5"],
+      ["shobai/auto-code", "ShobAI Auto Code"],
+      ["openai/gpt-6.1-terra", "GPT-6.1 Terra"],
+      ["moonshotai/kimi-k2.6", "Kimi K2.6"],
+      ["anthropic/claude-opus-5.5", "Claude Opus 5.5"],
+    ].map(([id, title]) => ({ providerID: "shobai", providerName: modelGroup("shobai", id, "ShobAI"), title }))
+    expect(sortModelOptions(models).map((m) => `${m.providerName}: ${m.title}`)).toEqual([
+      "ShobAI: ShobAI Auto Code",
+      "Anthropic: Claude Sonnet 5.5",
+      "Anthropic: Claude Opus 5.5",
+      "DeepSeek: DeepSeek V4 Flash",
+      "Moonshot AI: Kimi K2.6",
+      "OpenAI: GPT-6.1 Terra",
+    ])
+  })
+  test("other providers keep their own name; unknown makers are capitalised", () => {
+    expect(modelGroup("openai", "gpt-5", "OpenAI")).toBe("OpenAI")
+    expect(modelGroup("shobai", "acme/model", "ShobAI")).toBe("Acme")
+    expect(modelGroup("shobai", "plain", "ShobAI")).toBe("ShobAI")
   })
 })

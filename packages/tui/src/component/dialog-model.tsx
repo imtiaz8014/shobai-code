@@ -12,7 +12,7 @@ import { modelPreferenceKey } from "../model-preference"
 import { useLocation } from "../context/location"
 import { useNewDesigns } from "../config"
 import { DialogFreeModels } from "./dialog-model-free"
-import { FavoriteMarker, isFreeModel, prioritizeFavorites, sortModelOptions } from "./model-options"
+import { FavoriteMarker, isFreeModel, modelGroup, prioritizeFavorites, sortModelOptions } from "./model-options"
 
 export function DialogModel(props: { integrationID?: string }) {
   const local = useLocal()
@@ -105,18 +105,19 @@ function DialogConnectedModels(props: {
           const provider = providers().get(model.providerID)
           const value = { providerID: model.providerID, modelID: model.id }
           const favorite = isFavorite(value)
+          const group = modelGroup(model.providerID, model.id, provider?.name ?? model.providerID)
           return {
             value,
             providerID: model.providerID,
-            providerName: provider?.name ?? model.providerID,
+            providerName: group,
             title: model.name,
             releaseDate: model.time.released,
             description: newDesigns() ? undefined : favorite ? "(Favorite)" : undefined,
-            category: connected() ? (freeGroup(model) ? "Free" : (provider?.name ?? model.providerID)) : undefined,
+            category: connected() ? (freeGroup(model) ? "Free" : group) : undefined,
             footer: trailing(model, favorite),
             // Search results name the provider inline. The trailing slot keeps the favorite marker instead of
             // falling back to the provider name.
-            searchDescription: newDesigns() ? (provider?.name ?? model.providerID) : undefined,
+            searchDescription: newDesigns() ? group : undefined,
             searchFooter: newDesigns() ? (trailing(model, favorite) ?? "") : undefined,
             free: isFreeModel(model),
             onSelect() {
@@ -155,7 +156,7 @@ function DialogConnectedModels(props: {
             value: { providerID: model.providerID, modelID: model.id },
             title: model.name,
             releaseDate: model.time.released,
-            description: provider?.name ?? model.providerID,
+            description: modelGroup(model.providerID, model.id, provider?.name ?? model.providerID),
             category,
             footer: trailing(model, isFavorite(item)),
             onSelect: () => {

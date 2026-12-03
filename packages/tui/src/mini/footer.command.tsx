@@ -6,6 +6,7 @@ import { createEffect, createMemo, createSignal, type Accessor } from "solid-js"
 import { Keymap } from "../context/keymap"
 import { Config } from "../config"
 import { OneCellSpinner } from "../component/one-cell-spinner"
+import { modelGroup } from "../component/model-options"
 import { SEED_MONO, WORK_SPINNERS } from "../ui/one-cell-motion"
 import {
   FOOTER_COMPACT_WIDTH,
@@ -1133,8 +1134,8 @@ export function RunModelSelectBody(props: {
             return {
               providerID: provider.id,
               modelID,
-              providerName: provider.name,
-              category: provider.name,
+              providerName: modelGroup(provider.id, modelID, provider.name),
+              category: modelGroup(provider.id, modelID, provider.name),
               display: title,
               footer,
               footerTone: current ? ("selection" as const) : undefined,
@@ -1147,6 +1148,11 @@ export function RunModelSelectBody(props: {
         const provider = Number(a.providerID !== "opencode") - Number(b.providerID !== "opencode")
         if (provider !== 0) {
           return provider
+        }
+
+        const own = Number(b.providerName === "ShobAI") - Number(a.providerName === "ShobAI")
+        if (own !== 0) {
+          return own
         }
 
         const name = a.providerName.localeCompare(b.providerName)

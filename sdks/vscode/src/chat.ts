@@ -7,6 +7,7 @@ import { ApiError, type ApiClient } from "./client"
 import { errorMessage, viewSession, type Connection } from "./connection"
 import { CHAT_VIEW_TYPE, DIFF_SCHEME } from "./constants"
 import { autoApproves } from "./access"
+import { byGroup, modelGroup } from "./models"
 import { applyPatch, reversePatch } from "./patch"
 import { Transcript, toolDiffs } from "./transcript"
 import type { AccessMode, HostMessage, ViewCommand, ViewFileDiff, ViewModel, ViewPermission, ViewState, WebviewMessage } from "./view"
@@ -672,11 +673,14 @@ function modelKey(model: ModelRef) {
 }
 
 function viewModels(models: ModelInfo[], chosen: ModelRef | undefined): ViewModel[] {
-  const list = models.map((model) => ({
-    key: modelKey(model),
-    name: model.name,
-    efforts: (model.variants ?? []).map((variant) => variant.id),
-  }))
+  const list = byGroup(
+    models.map((model) => ({
+      key: modelKey(model),
+      name: model.name,
+      efforts: (model.variants ?? []).map((variant) => variant.id),
+      group: modelGroup(model.providerID, model.id),
+    })),
+  )
   if (!chosen) return [{ key: "", name: "Default model", efforts: list[0]?.efforts ?? [] }, ...list]
   if (list.some((model) => model.key === modelKey(chosen))) return list
   return [{ key: modelKey(chosen), name: chosen.id, efforts: [] }, ...list]

@@ -24,7 +24,8 @@ export function sortModelOptions<
   return options.toSorted((a, b) => {
     const provider = grouped
       ? Number(b.providerID === "opencode-go") - Number(a.providerID === "opencode-go") ||
-        Number(b.providerID === "opencode") - Number(a.providerID === "opencode")
+        Number(b.providerID === "opencode") - Number(a.providerID === "opencode") ||
+        Number(b.providerName === "ShobAI") - Number(a.providerName === "ShobAI")
       : 0
     if (provider !== 0) return provider
 
@@ -33,6 +34,31 @@ export function sortModelOptions<
 
     return Number(b.free === true) - Number(a.free === true)
   })
+}
+
+const MAKERS: Record<string, string> = {
+  shobai: "ShobAI",
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  google: "Google",
+  deepseek: "DeepSeek",
+  moonshotai: "Moonshot AI",
+  "x-ai": "xAI",
+  "meta-llama": "Meta",
+  mistralai: "Mistral",
+  qwen: "Qwen",
+  "z-ai": "Z.ai",
+  minimax: "MiniMax",
+}
+
+/**
+ * The picker group for a model. ShobAI serves every model through one provider, so its models are grouped by the
+ * maker named in the model id (`anthropic/claude-opus-5.5` is Anthropic); other providers keep their own name.
+ */
+export function modelGroup(providerID: string, modelID: string, providerName: string) {
+  if (providerID !== "shobai") return providerName
+  const prefix = modelID.includes("/") ? modelID.slice(0, modelID.indexOf("/")) : "shobai"
+  return MAKERS[prefix] ?? prefix.charAt(0).toUpperCase() + prefix.slice(1)
 }
 
 export function isFreeModel(model: { cost: ReadonlyArray<{ input: number }> }) {

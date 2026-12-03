@@ -57,7 +57,7 @@ export type ViewPermission = {
 export type ViewSession = { id: string; title: string; updated: number }
 
 /** `efforts`: the model's effort levels (its variants, such as low, medium, high); empty when it has none. */
-export type ViewModel = { key: string; name: string; efforts: string[] }
+export type ViewModel = { key: string; name: string; efforts: string[]; group?: string }
 
 /**
  * How permission requests are handled. `ask`: every request waits for the user. `edits`: file edits are approved
