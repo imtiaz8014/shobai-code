@@ -15,6 +15,7 @@ import {
   VIEW_ID,
 } from "./constants"
 import { installManagedCli, managedCli, managedDir } from "./managed"
+import { startsShobai } from "./terminal-keys"
 
 export function activate(context: vscode.ExtensionContext) {
   const storage = context.globalStorageUri.fsPath
@@ -154,6 +155,34 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.window.onDidChangeWindowState((state) => state.focused && connection.markSeen(activeTab?.sessionID)),
   )
+
+  // Shift+Enter and Ctrl+Enter reach a terminal as a plain Enter, so the app can't tell them from "send". While the
+  // focused terminal runs the app (our own ShobAI Code terminals, or a shell where `shobai` was started), the
+  // keybindings in package.json send the keys' own codes instead; other terminals are untouched.
+  const runningApp = new Set<vscode.Terminal>()
+  const updateTerminalContext = () => {
+    const terminal = vscode.window.activeTerminal
+    const active = !!terminal && (terminal.name === TERMINAL_NAME || runningApp.has(terminal))
+    void vscode.commands.executeCommand("setContext", "shobaiCode.terminalActive", active)
+  }
+  context.subscriptions.push(
+    vscode.window.onDidStartTerminalShellExecution((event) => {
+      if (!startsShobai(event.execution.commandLine.value)) return
+      runningApp.add(event.terminal)
+      updateTerminalContext()
+    }),
+    vscode.window.onDidEndTerminalShellExecution((event) => {
+      if (!startsShobai(event.execution.commandLine.value)) return
+      runningApp.delete(event.terminal)
+      updateTerminalContext()
+    }),
+    vscode.window.onDidCloseTerminal((terminal) => {
+      runningApp.delete(terminal)
+      updateTerminalContext()
+    }),
+    vscode.window.onDidChangeActiveTerminal(updateTerminalContext),
+  )
+  updateTerminalContext()
 
   const chatActions: ChatActions = {
     signIn: () => void signIn(),

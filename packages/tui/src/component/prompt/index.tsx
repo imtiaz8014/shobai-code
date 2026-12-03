@@ -1860,6 +1860,14 @@ export function Prompt(props: PromptProps) {
               }}
               onSubmit={() => {
                 if (disabled()) return
+                // A "\" at the end of the text continues on a new line, for terminals that send Shift+Enter and
+                // Ctrl+Enter as a plain Enter (VS Code's and Windows' own terminals among them).
+                const text = input.plainText
+                if (text.endsWith("\\") && input.cursorOffset === measure(text)) {
+                  input.deleteCharBackward()
+                  input.newLine()
+                  return
+                }
                 // IME: double-defer so the last composed character (e.g. Korean
                 // hangul) is flushed to plainText before we read it for submission.
                 setTimeout(() => setTimeout(() => submit(), 0), 0)

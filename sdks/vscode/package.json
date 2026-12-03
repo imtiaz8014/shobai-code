@@ -145,6 +145,23 @@
         "mac": "cmd+alt+k",
         "win": "ctrl+alt+K",
         "linux": "ctrl+alt+K"
+      },
+      {
+        "command": "workbench.action.terminal.sendSequence",
+        "key": "shift+enter",
+        "args": {
+          "text": "\u001b[13;2u"
+        },
+        "when": "terminalFocus && shobaiCode.terminalActive"
+      },
+      {
+        "command": "workbench.action.terminal.sendSequence",
+        "key": "ctrl+enter",
+        "mac": "cmd+enter",
+        "args": {
+          "text": "\u001b[13;5u"
+        },
+        "when": "terminalFocus && shobaiCode.terminalActive"
       }
     ],
     "configuration": {
