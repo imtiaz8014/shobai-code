@@ -5,7 +5,7 @@
 export const CLI_COMMAND = "shobai"
 
 /** CLI version the extension downloads when `shobai` isn't installed (npm `@shobai/code-<platform>`). */
-export const CLI_VERSION = "0.1.0"
+export const CLI_VERSION = "0.2.0"
 
 /** Env var the server adopts as its Basic-auth password (`packages/cli/src/env.ts`). */
 export const SERVER_PASSWORD_ENV = "OPENCODE_PASSWORD"
